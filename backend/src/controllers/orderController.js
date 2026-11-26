@@ -1,12 +1,20 @@
-const Order = require("../models/Order");
+
+const { pool } = require("../db");
+
+const formatOrder = (order) => ({
+  ...order,
+  total: Number(order.total),
+});
 
 const getOrders = async (req, res) => {
   try {
-    const orders = await Order.find()
-      .sort({ createdAt: -1 })
-      .lean();
+    const result = await pool.query(
+      `SELECT *
+       FROM orders
+       ORDER BY "createdAt" DESC`
+    );
 
-    res.json(orders);
+    res.json(result.rows.map(formatOrder));
   } catch (error) {
     console.error("Error fetching orders:", error);
 
@@ -18,13 +26,15 @@ const getOrders = async (req, res) => {
 
 const getMyOrders = async (req, res) => {
   try {
-    const orders = await Order.find({
-      userId: req.user.id,
-    })
-      .sort({ createdAt: -1 })
-      .lean();
+    const result = await pool.query(
+      `SELECT *
+       FROM orders
+       WHERE "userId" = $1
+       ORDER BY "createdAt" DESC`,
+      [req.user.id]
+    );
 
-    res.json(orders);
+    res.json(result.rows.map(formatOrder));
   } catch (error) {
     console.error("Error fetching user orders:", error);
 
@@ -36,9 +46,12 @@ const getMyOrders = async (req, res) => {
 
 const getOrder = async (req, res) => {
   try {
-    const order = await Order.findOne({
-      id: req.params.id,
-    }).lean();
+    const result = await pool.query(
+      "SELECT * FROM orders WHERE id = $1",
+      [req.params.id]
+    );
+
+    const order = result.rows[0];
 
     if (!order) {
       return res.status(404).json({
@@ -46,7 +59,7 @@ const getOrder = async (req, res) => {
       });
     }
 
-    res.json(order);
+    res.json(formatOrder(order));
   } catch (error) {
     console.error("Error fetching order:", error);
 
@@ -72,21 +85,36 @@ const createOrder = async (req, res) => {
       total === undefined
     ) {
       return res.status(400).json({
-        message:
-          "Restaurant, items, and total are required.",
+        message: "Restaurant, items, and total are required.",
       });
     }
 
-    const order = await Order.create({
-      id: Date.now().toString(),
-      userId: req.user.id,
-      restaurantId,
-      restaurantName,
-      items,
-      total: Number(total),
-      status: "Placed",
-      createdAt: new Date(),
-    });
+    const result = await pool.query(
+      `INSERT INTO orders (
+        id,
+        "userId",
+        "restaurantId",
+        "restaurantName",
+        items,
+        total,
+        status,
+        "createdAt"
+      )
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
+      RETURNING *`,
+      [
+        Date.now().toString(),
+        req.user.id,
+        restaurantId,
+        restaurantName,
+        JSON.stringify(items),
+        Number(total),
+        "Placed",
+        new Date(),
+      ]
+    );
+
+    const order = formatOrder(result.rows[0]);
 
     res.status(201).json({
       message: "Order created successfully.",
@@ -95,9 +123,9 @@ const createOrder = async (req, res) => {
 
     setTimeout(async () => {
       try {
-        await Order.findOneAndUpdate(
-          { id: order.id },
-          { status: "Preparing" }
+        await pool.query(
+          "UPDATE orders SET status = $1 WHERE id = $2",
+          ["Preparing", order.id]
         );
       } catch (error) {
         console.error(
@@ -109,9 +137,9 @@ const createOrder = async (req, res) => {
 
     setTimeout(async () => {
       try {
-        await Order.findOneAndUpdate(
-          { id: order.id },
-          { status: "On the way" }
+        await pool.query(
+          "UPDATE orders SET status = $1 WHERE id = $2",
+          ["On the way", order.id]
         );
       } catch (error) {
         console.error(
@@ -123,9 +151,9 @@ const createOrder = async (req, res) => {
 
     setTimeout(async () => {
       try {
-        await Order.findOneAndUpdate(
-          { id: order.id },
-          { status: "Delivered" }
+        await pool.query(
+          "UPDATE orders SET status = $1 WHERE id = $2",
+          ["Delivered", order.id]
         );
       } catch (error) {
         console.error(
@@ -145,16 +173,15 @@ const createOrder = async (req, res) => {
 
 const updateOrderStatus = async (req, res) => {
   try {
-    const order = await Order.findOneAndUpdate(
-      { id: req.params.id },
-      {
-        status: req.body.status,
-      },
-      {
-        new: true,
-        runValidators: true,
-      }
-    ).lean();
+    const result = await pool.query(
+      `UPDATE orders
+       SET status = $1
+       WHERE id = $2
+       RETURNING *`,
+      [req.body.status, req.params.id]
+    );
+
+    const order = result.rows[0];
 
     if (!order) {
       return res.status(404).json({
@@ -164,13 +191,10 @@ const updateOrderStatus = async (req, res) => {
 
     res.json({
       message: "Order status updated successfully.",
-      order,
+      order: formatOrder(order),
     });
   } catch (error) {
-    console.error(
-      "Error updating order status:",
-      error
-    );
+    console.error("Error updating order status:", error);
 
     res.status(500).json({
       message: "Failed to update order status.",
@@ -180,11 +204,12 @@ const updateOrderStatus = async (req, res) => {
 
 const deleteOrder = async (req, res) => {
   try {
-    const order = await Order.findOneAndDelete({
-      id: req.params.id,
-    });
+    const result = await pool.query(
+      "DELETE FROM orders WHERE id = $1 RETURNING id",
+      [req.params.id]
+    );
 
-    if (!order) {
+    if (result.rows.length === 0) {
       return res.status(404).json({
         message: "Order not found.",
       });

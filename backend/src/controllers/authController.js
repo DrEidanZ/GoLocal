@@ -1,7 +1,8 @@
+
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
-const User = require("../models/User");
+const { pool } = require("../db");
 
 const JWT_SECRET =
   process.env.JWT_SECRET || "golocal-development-secret";
@@ -30,57 +31,60 @@ const createToken = (user) => {
 
 const register = async (req, res) => {
   try {
-    const {
-      name,
-      email,
-      password,
-    } = req.body;
+    const { name, email, password } = req.body;
 
     if (!name || !email || !password) {
       return res.status(400).json({
-        message:
-          "Name, email, and password are required.",
+        message: "Name, email, and password are required.",
       });
     }
 
     if (password.length < 6) {
       return res.status(400).json({
-        message:
-          "Password must be at least 6 characters.",
+        message: "Password must be at least 6 characters.",
       });
     }
 
-    const normalizedEmail =
-      email.toLowerCase().trim();
+    const normalizedEmail = email.toLowerCase().trim();
 
-    const existingUser = await User.findOne({
-      email: normalizedEmail,
-    });
-
-    if (existingUser) {
-      return res.status(409).json({
-        message:
-          "An account with this email already exists.",
-      });
-    }
-
-    const passwordHash = await bcrypt.hash(
-      password,
-      10
+    const existingUser = await pool.query(
+      'SELECT id FROM users WHERE email = $1',
+      [normalizedEmail]
     );
 
-    const user = await User.create({
-      id: Date.now().toString(),
-      name: name.trim(),
-      email: normalizedEmail,
-      phone: "",
-      profileImage: "",
-      passwordHash,
-    });
+    if (existingUser.rows.length > 0) {
+      return res.status(409).json({
+        message: "An account with this email already exists.",
+      });
+    }
 
+    const passwordHash = await bcrypt.hash(password, 10);
+
+    const result = await pool.query(
+      `INSERT INTO users (
+        id,
+        name,
+        email,
+        phone,
+        "profileImage",
+        "passwordHash"
+      )
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *`,
+      [
+        Date.now().toString(),
+        name.trim(),
+        normalizedEmail,
+        "",
+        "",
+        passwordHash,
+      ]
+    );
+
+    const user = result.rows[0];
     const token = createToken(user);
 
-    res.status(201).json({
+    return res.status(201).json({
       message: "Registration successful.",
       token,
       user: sanitizeUser(user),
@@ -88,14 +92,13 @@ const register = async (req, res) => {
   } catch (error) {
     console.error("Error registering:", error);
 
-    if (error.code === 11000) {
+    if (error.code === "23505") {
       return res.status(409).json({
-        message:
-          "An account with this email already exists.",
+        message: "An account with this email already exists.",
       });
     }
 
-    res.status(500).json({
+    return res.status(500).json({
       message: "Failed to register.",
     });
   }
@@ -103,24 +106,22 @@ const register = async (req, res) => {
 
 const login = async (req, res) => {
   try {
-    const {
-      email,
-      password,
-    } = req.body;
+    const { email, password } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({
-        message:
-          "Email and password are required.",
+        message: "Email and password are required.",
       });
     }
 
-    const normalizedEmail =
-      email.toLowerCase().trim();
+    const normalizedEmail = email.toLowerCase().trim();
 
-    const user = await User.findOne({
-      email: normalizedEmail,
-    });
+    const result = await pool.query(
+      "SELECT * FROM users WHERE email = $1",
+      [normalizedEmail]
+    );
+
+    const user = result.rows[0];
 
     if (!user) {
       return res.status(401).json({
@@ -128,11 +129,10 @@ const login = async (req, res) => {
       });
     }
 
-    const passwordMatch =
-      await bcrypt.compare(
-        password,
-        user.passwordHash
-      );
+    const passwordMatch = await bcrypt.compare(
+      password,
+      user.passwordHash
+    );
 
     if (!passwordMatch) {
       return res.status(401).json({
@@ -142,7 +142,7 @@ const login = async (req, res) => {
 
     const token = createToken(user);
 
-    res.json({
+    return res.json({
       message: "Login successful.",
       token,
       user: sanitizeUser(user),
@@ -150,7 +150,7 @@ const login = async (req, res) => {
   } catch (error) {
     console.error("Error logging in:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: "Failed to login.",
     });
   }

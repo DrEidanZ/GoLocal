@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 
 import {
@@ -17,9 +18,7 @@ const API_BASE_URL =
 
 function AdminRestaurants({ onBack }) {
   const [restaurants, setRestaurants] = useState([]);
-
   const [loading, setLoading] = useState(true);
-
   const [error, setError] = useState("");
 
   const [form, setForm] = useState({
@@ -32,12 +31,23 @@ function AdminRestaurants({ onBack }) {
   });
 
   const [adding, setAdding] = useState(false);
-
   const [deletingId, setDeletingId] = useState(null);
-
   const [editingId, setEditingId] = useState(null);
-
   const [editing, setEditing] = useState(false);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem("golocal-token");
+
+    if (!token) {
+      throw new Error(
+        "Your session has expired. Please log in again."
+      );
+    }
+
+    return {
+      Authorization: `Bearer ${token}`,
+    };
+  };
 
   const fetchRestaurants = async () => {
     try {
@@ -49,20 +59,14 @@ function AdminRestaurants({ onBack }) {
       );
 
       if (!response.ok) {
-        throw new Error(
-          "Failed to fetch restaurants."
-        );
+        throw new Error("Failed to fetch restaurants.");
       }
 
       const data = await response.json();
-
       setRestaurants(data);
     } catch (err) {
       console.error(err);
-
-      setError(
-        "Could not connect to the GoLocal backend."
-      );
+      setError("Could not connect to the GoLocal backend.");
     } finally {
       setLoading(false);
     }
@@ -105,7 +109,6 @@ function AdminRestaurants({ onBack }) {
       setError(
         "Name, latitude, and longitude are required."
       );
-
       return;
     }
 
@@ -122,14 +125,13 @@ function AdminRestaurants({ onBack }) {
 
       const response = await fetch(
         isEditing
-          ? `${API_BASE_URL}/api/restaurants/${encodeURIComponent(
-              editingId
-            )}`
+          ? `${API_BASE_URL}/api/restaurants/${encodeURIComponent(editingId)}`
           : `${API_BASE_URL}/api/restaurants`,
         {
           method: isEditing ? "PUT" : "POST",
           headers: {
             "Content-Type": "application/json",
+            ...getAuthHeaders(),
           },
           body: JSON.stringify({
             name: form.name.trim(),
@@ -171,7 +173,6 @@ function AdminRestaurants({ onBack }) {
       resetForm();
     } catch (err) {
       console.error(err);
-
       setError(
         err.message ||
           (editingId !== null
@@ -186,7 +187,6 @@ function AdminRestaurants({ onBack }) {
 
   const handleEdit = (restaurant) => {
     setError("");
-
     setEditingId(restaurant.id);
 
     setForm({
@@ -229,11 +229,12 @@ function AdminRestaurants({ onBack }) {
       setError("");
 
       const response = await fetch(
-        `${API_BASE_URL}/api/restaurants/${encodeURIComponent(
-          restaurant.id
-        )}`,
+        `${API_BASE_URL}/api/restaurants/${encodeURIComponent(restaurant.id)}`,
         {
           method: "DELETE",
+          headers: {
+            ...getAuthHeaders(),
+          },
         }
       );
 
@@ -242,17 +243,15 @@ function AdminRestaurants({ onBack }) {
 
       let data = {};
 
-      if (
-        contentType.includes("application/json")
-      ) {
+      if (contentType.includes("application/json")) {
         data = await response.json();
       } else {
-        const text = await response.text();
+        const responseText = await response.text();
 
-        if (text) {
+        if (responseText) {
           console.error(
             "Non-JSON delete response:",
-            text
+            responseText
           );
         }
       }
@@ -275,11 +274,7 @@ function AdminRestaurants({ onBack }) {
       }
     } catch (err) {
       console.error(err);
-
-      setError(
-        err.message ||
-          "Failed to delete restaurant."
-      );
+      setError(err.message || "Failed to delete restaurant.");
     } finally {
       setDeletingId(null);
     }
@@ -293,22 +288,7 @@ function AdminRestaurants({ onBack }) {
         <button
           type="button"
           onClick={onBack}
-          className="
-            mb-5
-            flex
-            items-center
-            gap-2
-            rounded-xl
-            px-3
-            py-2
-            text-sm
-            font-semibold
-            text-gray-700
-            transition
-            hover:bg-gray-200
-            dark:text-gray-200
-            dark:hover:bg-gray-800
-          "
+          className="mb-5 flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-200 dark:text-gray-200 dark:hover:bg-gray-800"
         >
           <ArrowLeft size={18} />
           Back
@@ -316,20 +296,7 @@ function AdminRestaurants({ onBack }) {
 
         <div className="mb-6">
           <div className="flex items-center gap-3">
-            <div
-              className="
-                flex
-                h-11
-                w-11
-                items-center
-                justify-center
-                rounded-xl
-                bg-green-100
-                text-green-600
-                dark:bg-green-950/50
-                dark:text-green-400
-              "
-            >
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-100 text-green-600 dark:bg-green-950/50 dark:text-green-400">
               <Store size={23} />
             </div>
 
@@ -354,16 +321,7 @@ function AdminRestaurants({ onBack }) {
         <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
           <form
             onSubmit={handleSubmit}
-            className="
-              rounded-2xl
-              border
-              border-gray-200
-              bg-white
-              p-5
-              shadow-sm
-              dark:border-gray-800
-              dark:bg-gray-900
-            "
+            className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900"
           >
             <div className="mb-5 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -374,9 +332,7 @@ function AdminRestaurants({ onBack }) {
                 )}
 
                 <h2 className="text-lg font-bold text-gray-900 dark:text-white">
-                  {isEditing
-                    ? "Edit Restaurant"
-                    : "Add Restaurant"}
+                  {isEditing ? "Edit Restaurant" : "Add Restaurant"}
                 </h2>
               </div>
 
@@ -385,20 +341,7 @@ function AdminRestaurants({ onBack }) {
                   type="button"
                   onClick={handleCancelEdit}
                   title="Cancel editing"
-                  className="
-                    flex
-                    h-8
-                    w-8
-                    items-center
-                    justify-center
-                    rounded-lg
-                    text-gray-500
-                    transition
-                    hover:bg-gray-100
-                    hover:text-gray-700
-                    dark:hover:bg-gray-800
-                    dark:hover:text-gray-200
-                  "
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
                 >
                   <X size={18} />
                 </button>
@@ -410,28 +353,13 @@ function AdminRestaurants({ onBack }) {
                 <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
                   Name
                 </label>
-
                 <input
                   type="text"
                   name="name"
                   value={form.name}
                   onChange={handleChange}
                   placeholder="Restaurant name"
-                  className="
-                    w-full
-                    rounded-xl
-                    border
-                    border-gray-200
-                    bg-gray-50
-                    px-3
-                    py-2.5
-                    text-sm
-                    outline-none
-                    focus:border-green-500
-                    dark:border-gray-700
-                    dark:bg-gray-800
-                    dark:text-white
-                  "
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 />
               </div>
 
@@ -439,29 +367,13 @@ function AdminRestaurants({ onBack }) {
                 <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
                   Description
                 </label>
-
                 <textarea
                   name="description"
                   value={form.description}
                   onChange={handleChange}
                   placeholder="Short description"
                   rows={3}
-                  className="
-                    w-full
-                    resize-none
-                    rounded-xl
-                    border
-                    border-gray-200
-                    bg-gray-50
-                    px-3
-                    py-2.5
-                    text-sm
-                    outline-none
-                    focus:border-green-500
-                    dark:border-gray-700
-                    dark:bg-gray-800
-                    dark:text-white
-                  "
+                  className="w-full resize-none rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 />
               </div>
 
@@ -469,42 +381,16 @@ function AdminRestaurants({ onBack }) {
                 <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
                   Category
                 </label>
-
                 <select
                   name="category"
                   value={form.category}
                   onChange={handleChange}
-                  className="
-                    w-full
-                    rounded-xl
-                    border
-                    border-gray-200
-                    bg-gray-50
-                    px-3
-                    py-2.5
-                    text-sm
-                    outline-none
-                    focus:border-green-500
-                    dark:border-gray-700
-                    dark:bg-gray-800
-                    dark:text-white
-                  "
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 >
-                  <option value="Food">
-                    Food
-                  </option>
-
-                  <option value="Hotels">
-                    Hotels
-                  </option>
-
-                  <option value="Delivery">
-                    Delivery
-                  </option>
-
-                  <option value="Rides">
-                    Rides
-                  </option>
+                  <option value="Food">Food</option>
+                  <option value="Hotels">Hotels</option>
+                  <option value="Delivery">Delivery</option>
+                  <option value="Rides">Rides</option>
                 </select>
               </div>
 
@@ -513,7 +399,6 @@ function AdminRestaurants({ onBack }) {
                   <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
                     Latitude
                   </label>
-
                   <input
                     type="number"
                     step="any"
@@ -521,21 +406,7 @@ function AdminRestaurants({ onBack }) {
                     value={form.latitude}
                     onChange={handleChange}
                     placeholder="10.3157"
-                    className="
-                      w-full
-                      rounded-xl
-                      border
-                      border-gray-200
-                      bg-gray-50
-                      px-3
-                      py-2.5
-                      text-sm
-                      outline-none
-                      focus:border-green-500
-                      dark:border-gray-700
-                      dark:bg-gray-800
-                      dark:text-white
-                    "
+                    className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                   />
                 </div>
 
@@ -543,7 +414,6 @@ function AdminRestaurants({ onBack }) {
                   <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
                     Longitude
                   </label>
-
                   <input
                     type="number"
                     step="any"
@@ -551,21 +421,7 @@ function AdminRestaurants({ onBack }) {
                     value={form.longitude}
                     onChange={handleChange}
                     placeholder="123.8854"
-                    className="
-                      w-full
-                      rounded-xl
-                      border
-                      border-gray-200
-                      bg-gray-50
-                      px-3
-                      py-2.5
-                      text-sm
-                      outline-none
-                      focus:border-green-500
-                      dark:border-gray-700
-                      dark:bg-gray-800
-                      dark:text-white
-                    "
+                    className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                   />
                 </div>
               </div>
@@ -574,28 +430,13 @@ function AdminRestaurants({ onBack }) {
                 <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
                   Logo URL
                 </label>
-
                 <input
                   type="text"
                   name="logo"
                   value={form.logo}
                   onChange={handleChange}
                   placeholder="https://..."
-                  className="
-                    w-full
-                    rounded-xl
-                    border
-                    border-gray-200
-                    bg-gray-50
-                    px-3
-                    py-2.5
-                    text-sm
-                    outline-none
-                    focus:border-green-500
-                    dark:border-gray-700
-                    dark:bg-gray-800
-                    dark:text-white
-                  "
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 />
               </div>
 
@@ -604,26 +445,7 @@ function AdminRestaurants({ onBack }) {
                   <button
                     type="button"
                     onClick={handleCancelEdit}
-                    className="
-                      flex
-                      flex-1
-                      items-center
-                      justify-center
-                      gap-2
-                      rounded-xl
-                      border
-                      border-gray-200
-                      px-4
-                      py-3
-                      text-sm
-                      font-bold
-                      text-gray-700
-                      transition
-                      hover:bg-gray-100
-                      dark:border-gray-700
-                      dark:text-gray-200
-                      dark:hover:bg-gray-800
-                    "
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-gray-200 px-4 py-3 text-sm font-bold text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
                   >
                     Cancel
                   </button>
@@ -632,25 +454,7 @@ function AdminRestaurants({ onBack }) {
                 <button
                   type="submit"
                   disabled={adding || editing}
-                  className="
-                    flex
-                    flex-1
-                    items-center
-                    justify-center
-                    gap-2
-                    rounded-xl
-                    bg-green-600
-                    px-4
-                    py-3
-                    text-sm
-                    font-bold
-                    text-white
-                    transition
-                    hover:bg-green-700
-                    active:scale-[0.98]
-                    disabled:cursor-not-allowed
-                    disabled:opacity-60
-                  "
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-green-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isEditing ? (
                     <Pencil size={18} />
@@ -670,24 +474,12 @@ function AdminRestaurants({ onBack }) {
             </div>
           </form>
 
-          <div
-            className="
-              rounded-2xl
-              border
-              border-gray-200
-              bg-white
-              p-5
-              shadow-sm
-              dark:border-gray-800
-              dark:bg-gray-900
-            "
-          >
+          <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900">
             <div className="mb-5 flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-bold text-gray-900 dark:text-white">
                   Restaurants
                 </h2>
-
                 <p className="text-sm text-gray-500 dark:text-gray-400">
                   {restaurants.length} stored
                 </p>
@@ -696,21 +488,7 @@ function AdminRestaurants({ onBack }) {
               <button
                 type="button"
                 onClick={fetchRestaurants}
-                className="
-                  rounded-xl
-                  border
-                  border-gray-200
-                  px-3
-                  py-2
-                  text-sm
-                  font-semibold
-                  text-gray-700
-                  transition
-                  hover:bg-gray-100
-                  dark:border-gray-700
-                  dark:text-gray-200
-                  dark:hover:bg-gray-800
-                "
+                className="rounded-xl border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
               >
                 Refresh
               </button>
@@ -726,14 +504,11 @@ function AdminRestaurants({ onBack }) {
                   size={30}
                   className="mx-auto mb-3 text-gray-400"
                 />
-
                 <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">
                   No restaurants yet
                 </p>
-
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  Add your first restaurant using the
-                  form.
+                  Add your first restaurant using the form.
                 </p>
               </div>
             ) : (
@@ -741,44 +516,16 @@ function AdminRestaurants({ onBack }) {
                 {restaurants.map((restaurant) => (
                   <div
                     key={restaurant.id}
-                    className="
-                      flex
-                      items-center
-                      gap-3
-                      rounded-xl
-                      border
-                      border-gray-100
-                      p-3
-                      dark:border-gray-800
-                    "
+                    className="flex items-center gap-3 rounded-xl border border-gray-100 p-3 dark:border-gray-800"
                   >
                     {restaurant.logo ? (
                       <img
                         src={restaurant.logo}
                         alt=""
-                        className="
-                          h-12
-                          w-12
-                          shrink-0
-                          rounded-xl
-                          object-cover
-                        "
+                        className="h-12 w-12 shrink-0 rounded-xl object-cover"
                       />
                     ) : (
-                      <div
-                        className="
-                          flex
-                          h-12
-                          w-12
-                          shrink-0
-                          items-center
-                          justify-center
-                          rounded-xl
-                          bg-gray-100
-                          text-gray-400
-                          dark:bg-gray-800
-                        "
-                      >
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-400 dark:bg-gray-800">
                         <Store size={20} />
                       </div>
                     )}
@@ -787,74 +534,30 @@ function AdminRestaurants({ onBack }) {
                       <p className="truncate text-sm font-bold text-gray-900 dark:text-white">
                         {restaurant.name}
                       </p>
-
                       <p className="truncate text-xs text-gray-500 dark:text-gray-400">
                         {restaurant.category}
                       </p>
-
                       <p className="mt-0.5 text-[11px] text-gray-400">
-                        {restaurant.latitude},{" "}
-                        {restaurant.longitude}
+                        {restaurant.latitude}, {restaurant.longitude}
                       </p>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() =>
-                        handleEdit(restaurant)
-                      }
-                      disabled={
-                        deletingId === restaurant.id
-                      }
+                      onClick={() => handleEdit(restaurant)}
+                      disabled={deletingId === restaurant.id}
                       title="Edit restaurant"
-                      className="
-                        flex
-                        h-9
-                        w-9
-                        shrink-0
-                        items-center
-                        justify-center
-                        rounded-lg
-                        text-gray-500
-                        transition
-                        hover:bg-gray-100
-                        hover:text-gray-700
-                        active:scale-90
-                        disabled:cursor-not-allowed
-                        disabled:opacity-40
-                        dark:hover:bg-gray-800
-                        dark:hover:text-gray-200
-                      "
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 active:scale-90 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800 dark:hover:text-gray-200"
                     >
                       <Pencil size={17} />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() =>
-                        handleDelete(restaurant)
-                      }
-                      disabled={
-                        deletingId === restaurant.id
-                      }
+                      onClick={() => handleDelete(restaurant)}
+                      disabled={deletingId === restaurant.id}
                       title="Delete restaurant"
-                      className="
-                        flex
-                        h-9
-                        w-9
-                        shrink-0
-                        items-center
-                        justify-center
-                        rounded-lg
-                        text-red-500
-                        transition
-                        hover:bg-red-50
-                        hover:text-red-600
-                        active:scale-90
-                        disabled:cursor-not-allowed
-                        disabled:opacity-40
-                        dark:hover:bg-red-950/30
-                      "
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition hover:bg-red-50 hover:text-red-600 active:scale-90 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-red-950/30"
                     >
                       <Trash2 size={17} />
                     </button>

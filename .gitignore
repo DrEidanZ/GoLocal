@@ -1,6 +1,18 @@
-﻿backend/golocal.db
+﻿
+# Environment variables and secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Production builds
+dist/
+**/dist/
+
+# Local database files
+backend/golocal.db
 backend/golocal.db-shm
 backend/golocal.db-wal
-backend/node_modules/
-node_modules/
-backend/.env

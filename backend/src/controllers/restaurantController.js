@@ -1,12 +1,15 @@
-const Restaurant = require("../models/Restaurant");
+
+const { pool } = require("../db");
 
 const getRestaurants = async (req, res) => {
   try {
-    const restaurants = await Restaurant.find()
-      .sort({ createdAt: -1 })
-      .lean();
+    const result = await pool.query(
+      `SELECT *
+       FROM restaurants
+       ORDER BY "createdAt" DESC`
+    );
 
-    res.json(restaurants);
+    res.json(result.rows);
   } catch (error) {
     console.error("Error fetching restaurants:", error);
 
@@ -33,24 +36,36 @@ const createRestaurant = async (req, res) => {
       longitude === undefined
     ) {
       return res.status(400).json({
-        message:
-          "Name, latitude, and longitude are required.",
+        message: "Name, latitude, and longitude are required.",
       });
     }
 
-    const restaurant = await Restaurant.create({
-      id: String(Date.now()),
-      name,
-      description: description || "",
-      category: category || "Food",
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      logo: logo || "",
-    });
+    const result = await pool.query(
+      `INSERT INTO restaurants (
+        id,
+        name,
+        description,
+        category,
+        latitude,
+        longitude,
+        logo
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      RETURNING *`,
+      [
+        String(Date.now()),
+        name,
+        description || "",
+        category || "Food",
+        Number(latitude),
+        Number(longitude),
+        logo || "",
+      ]
+    );
 
     res.status(201).json({
       message: "Restaurant created successfully.",
-      restaurant,
+      restaurant: result.rows[0],
     });
   } catch (error) {
     console.error("Error creating restaurant:", error);
@@ -78,26 +93,33 @@ const updateRestaurant = async (req, res) => {
       longitude === undefined
     ) {
       return res.status(400).json({
-        message:
-          "Name, latitude, and longitude are required.",
+        message: "Name, latitude, and longitude are required.",
       });
     }
 
-    const restaurant = await Restaurant.findOneAndUpdate(
-      { id: req.params.id },
-      {
+    const result = await pool.query(
+      `UPDATE restaurants
+       SET
+         name = $1,
+         description = $2,
+         category = $3,
+         latitude = $4,
+         longitude = $5,
+         logo = $6
+       WHERE id = $7
+       RETURNING *`,
+      [
         name,
-        description: description || "",
-        category: category || "Food",
-        latitude: Number(latitude),
-        longitude: Number(longitude),
-        logo: logo || "",
-      },
-      {
-        new: true,
-        runValidators: true,
-      }
-    ).lean();
+        description || "",
+        category || "Food",
+        Number(latitude),
+        Number(longitude),
+        logo || "",
+        req.params.id,
+      ]
+    );
+
+    const restaurant = result.rows[0];
 
     if (!restaurant) {
       return res.status(404).json({
@@ -120,11 +142,12 @@ const updateRestaurant = async (req, res) => {
 
 const deleteRestaurant = async (req, res) => {
   try {
-    const restaurant = await Restaurant.findOneAndDelete({
-      id: req.params.id,
-    });
+    const result = await pool.query(
+      "DELETE FROM restaurants WHERE id = $1 RETURNING id",
+      [req.params.id]
+    );
 
-    if (!restaurant) {
+    if (result.rows.length === 0) {
       return res.status(404).json({
         message: "Restaurant not found.",
       });

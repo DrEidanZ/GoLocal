@@ -1,14 +1,31 @@
-const mongoose = require("mongoose");
+
+const { Pool } = require("pg");
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+});
+
+pool.on("error", (error) => {
+  console.error("Unexpected PostgreSQL pool error:", error);
+});
 
 const connectDB = async () => {
   try {
-    await mongoose.connect(process.env.MONGO_URI);
+    await pool.query("SELECT 1");
 
-    console.log("MongoDB connected successfully.");
+    console.log("Neon PostgreSQL connected successfully.");
   } catch (error) {
-    console.error("MongoDB connection failed:", error.message);
+    console.error(
+      "Neon PostgreSQL connection failed:",
+      error.message
+    );
+
+    await pool.end();
     process.exit(1);
   }
 };
 
-module.exports = connectDB;
+module.exports = {
+  pool,
+  connectDB,
+};

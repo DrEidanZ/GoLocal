@@ -1,4 +1,7 @@
-const User = require("../models/User");
+
+const bcrypt = require("bcryptjs");
+
+const { pool } = require("../db");
 
 const sanitizeUser = (user) => ({
   id: user.id,
@@ -11,12 +14,19 @@ const sanitizeUser = (user) => ({
 
 const getUsers = async (req, res) => {
   try {
-    const users = await User.find()
-      .select("-passwordHash")
-      .sort({ createdAt: -1 })
-      .lean();
+    const result = await pool.query(
+      `SELECT
+        id,
+        name,
+        email,
+        phone,
+        "profileImage",
+        "createdAt"
+      FROM users
+      ORDER BY "createdAt" DESC`
+    );
 
-    res.json(users.map(sanitizeUser));
+    res.json(result.rows.map(sanitizeUser));
   } catch (error) {
     console.error("Error fetching users:", error);
 
@@ -28,11 +38,20 @@ const getUsers = async (req, res) => {
 
 const getCurrentUser = async (req, res) => {
   try {
-    const user = await User.findOne({
-      id: req.user.id,
-    })
-      .select("-passwordHash")
-      .lean();
+    const result = await pool.query(
+      `SELECT
+        id,
+        name,
+        email,
+        phone,
+        "profileImage",
+        "createdAt"
+      FROM users
+      WHERE id = $1`,
+      [req.user.id]
+    );
+
+    const user = result.rows[0];
 
     if (!user) {
       return res.status(404).json({
@@ -44,10 +63,7 @@ const getCurrentUser = async (req, res) => {
       user: sanitizeUser(user),
     });
   } catch (error) {
-    console.error(
-      "Error fetching current user:",
-      error
-    );
+    console.error("Error fetching current user:", error);
 
     res.status(500).json({
       message: "Failed to fetch your profile.",
@@ -67,56 +83,68 @@ const createUser = async (req, res) => {
 
     if (!name || !email || !password) {
       return res.status(400).json({
-        message:
-          "Name, email, and password are required.",
+        message: "Name, email, and password are required.",
       });
     }
 
     if (password.length < 6) {
       return res.status(400).json({
-        message:
-          "Password must be at least 6 characters long.",
+        message: "Password must be at least 6 characters long.",
       });
     }
 
-    const existingUser = await User.findOne({
-      email: email.toLowerCase().trim(),
-    });
+    const normalizedEmail = email.toLowerCase().trim();
 
-    if (existingUser) {
-      return res.status(409).json({
-        message:
-          "A user with that email already exists.",
-      });
-    }
-
-    const bcrypt = require("bcryptjs");
-
-    const passwordHash = await bcrypt.hash(
-      password,
-      10
+    const existingUser = await pool.query(
+      "SELECT id FROM users WHERE email = $1",
+      [normalizedEmail]
     );
 
-    const user = await User.create({
-      id: Date.now().toString(),
-      name: name.trim(),
-      email: email.toLowerCase().trim(),
-      phone: phone || "",
-      profileImage: profileImage || "",
-      passwordHash,
-    });
+    if (existingUser.rows.length > 0) {
+      return res.status(409).json({
+        message: "A user with that email already exists.",
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 10);
+
+    const result = await pool.query(
+      `INSERT INTO users (
+        id,
+        name,
+        email,
+        phone,
+        "profileImage",
+        "passwordHash"
+      )
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING
+        id,
+        name,
+        email,
+        phone,
+        "profileImage",
+        "createdAt"`,
+      [
+        Date.now().toString(),
+        name.trim(),
+        normalizedEmail,
+        phone || "",
+        profileImage || "",
+        passwordHash,
+      ]
+    );
 
     res.status(201).json({
       message: "User created successfully.",
-      user: sanitizeUser(user.toObject()),
+      user: sanitizeUser(result.rows[0]),
     });
   } catch (error) {
     console.error("Error creating user:", error);
 
-    if (error.code === 11000) {
+    if (error.code === "23505") {
       return res.status(409).json({
-        message:
-          "A user with that email already exists.",
+        message: "A user with that email already exists.",
       });
     }
 
@@ -137,41 +165,50 @@ const updateCurrentUser = async (req, res) => {
 
     if (!name || !email) {
       return res.status(400).json({
-        message:
-          "Name and email are required.",
+        message: "Name and email are required.",
       });
     }
 
-    const normalizedEmail =
-      email.toLowerCase().trim();
+    const normalizedEmail = email.toLowerCase().trim();
 
-    const existingUser = await User.findOne({
-      email: normalizedEmail,
-      id: { $ne: req.user.id },
-    });
+    const existingUser = await pool.query(
+      `SELECT id
+       FROM users
+       WHERE email = $1 AND id <> $2`,
+      [normalizedEmail, req.user.id]
+    );
 
-    if (existingUser) {
+    if (existingUser.rows.length > 0) {
       return res.status(409).json({
-        message:
-          "A user with that email already exists.",
+        message: "A user with that email already exists.",
       });
     }
 
-    const user = await User.findOneAndUpdate(
-      { id: req.user.id },
-      {
-        name: name.trim(),
-        email: normalizedEmail,
-        phone: phone || "",
-        profileImage: profileImage || "",
-      },
-      {
-        new: true,
-        runValidators: true,
-      }
-    )
-      .select("-passwordHash")
-      .lean();
+    const result = await pool.query(
+      `UPDATE users
+       SET
+         name = $1,
+         email = $2,
+         phone = $3,
+         "profileImage" = $4
+       WHERE id = $5
+       RETURNING
+         id,
+         name,
+         email,
+         phone,
+         "profileImage",
+         "createdAt"`,
+      [
+        name.trim(),
+        normalizedEmail,
+        phone || "",
+        profileImage || "",
+        req.user.id,
+      ]
+    );
+
+    const user = result.rows[0];
 
     if (!user) {
       return res.status(404).json({
@@ -184,21 +221,16 @@ const updateCurrentUser = async (req, res) => {
       user: sanitizeUser(user),
     });
   } catch (error) {
-    console.error(
-      "Error updating current user:",
-      error
-    );
+    console.error("Error updating current user:", error);
 
-    if (error.code === 11000) {
+    if (error.code === "23505") {
       return res.status(409).json({
-        message:
-          "A user with that email already exists.",
+        message: "A user with that email already exists.",
       });
     }
 
     res.status(500).json({
-      message:
-        "Failed to update your profile.",
+      message: "Failed to update your profile.",
     });
   }
 };
@@ -214,41 +246,50 @@ const updateUser = async (req, res) => {
 
     if (!name || !email) {
       return res.status(400).json({
-        message:
-          "Name and email are required.",
+        message: "Name and email are required.",
       });
     }
 
-    const normalizedEmail =
-      email.toLowerCase().trim();
+    const normalizedEmail = email.toLowerCase().trim();
 
-    const existingUser = await User.findOne({
-      email: normalizedEmail,
-      id: { $ne: req.params.id },
-    });
+    const existingUser = await pool.query(
+      `SELECT id
+       FROM users
+       WHERE email = $1 AND id <> $2`,
+      [normalizedEmail, req.params.id]
+    );
 
-    if (existingUser) {
+    if (existingUser.rows.length > 0) {
       return res.status(409).json({
-        message:
-          "A user with that email already exists.",
+        message: "A user with that email already exists.",
       });
     }
 
-    const user = await User.findOneAndUpdate(
-      { id: req.params.id },
-      {
-        name: name.trim(),
-        email: normalizedEmail,
-        phone: phone || "",
-        profileImage: profileImage || "",
-      },
-      {
-        new: true,
-        runValidators: true,
-      }
-    )
-      .select("-passwordHash")
-      .lean();
+    const result = await pool.query(
+      `UPDATE users
+       SET
+         name = $1,
+         email = $2,
+         phone = $3,
+         "profileImage" = $4
+       WHERE id = $5
+       RETURNING
+         id,
+         name,
+         email,
+         phone,
+         "profileImage",
+         "createdAt"`,
+      [
+        name.trim(),
+        normalizedEmail,
+        phone || "",
+        profileImage || "",
+        req.params.id,
+      ]
+    );
+
+    const user = result.rows[0];
 
     if (!user) {
       return res.status(404).json({
@@ -263,10 +304,9 @@ const updateUser = async (req, res) => {
   } catch (error) {
     console.error("Error updating user:", error);
 
-    if (error.code === 11000) {
+    if (error.code === "23505") {
       return res.status(409).json({
-        message:
-          "A user with that email already exists.",
+        message: "A user with that email already exists.",
       });
     }
 
@@ -278,11 +318,12 @@ const updateUser = async (req, res) => {
 
 const deleteUser = async (req, res) => {
   try {
-    const user = await User.findOneAndDelete({
-      id: req.params.id,
-    });
+    const result = await pool.query(
+      "DELETE FROM users WHERE id = $1 RETURNING id",
+      [req.params.id]
+    );
 
-    if (!user) {
+    if (result.rows.length === 0) {
       return res.status(404).json({
         message: "User not found.",
       });
