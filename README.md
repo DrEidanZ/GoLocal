@@ -15,18 +15,20 @@ The frontend automatically uses the current device hostname with port `5000` for
 
 ## GoLocal AI setup
 
-Add your Gemini API key to `backend/.env`:
+GoLocal AI is a chat assistant that recommends places from the GoLocal database and explains how to use the app. It runs on the free tier of the Google Gemini API. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey) and add it to `backend/.env`:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-3.8-flash
 ```
 
-GoLocal AI automatically retries temporary Gemini server errors. An alternate model can be enabled by setting `GEMINI_FALLBACK_MODEL` (for example, `gemini-3.5-flash-lite`), but it is disabled by default to avoid unexpected additional API usage. Check the model's current quota and pricing before enabling it. Usage limits and availability depend on Google's current account, model, and API policies.
+Keep the key in the backend only. Never place it in frontend code or commit it to Git.
 
-Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/app/apikey). Keep the key in the backend only. Never place it in frontend code or commit it to Git.
+- **Model:** chat uses `gemini-3.5-flash-lite`. Set `GEMINI_CHAT_MODEL` to use another one, and check on the [pricing page](https://ai.google.dev/gemini-api/docs/pricing) that it has a free tier.
+- **Cost:** a key from a Google project without billing stays on the free tier. If billing is enabled on the project, usage is charged.
+- **Privacy:** Google may use free-tier content to improve its products. The backend sends the chat messages, the place list and, when location is on, rounded distances. It does not send the user's name, email, orders or exact location.
+- **Limits:** each user can send 10 messages a minute. When Gemini is unavailable or out of quota, the assistant falls back to a keyword search of the database.
 
-GoLocal AI converts a natural-language request into search filters, then retrieves matching records from the GoLocal database. It does not create restaurant listings or invent menu items and prices. The AI endpoint requires a valid signed-in GoLocal account. If a request asks for nearby places, the app uses the map's current device location when location permission has been granted; otherwise it explains that location is needed for distance sorting.
+The older `/api/assistant/search` endpoint still works and uses `GEMINI_MODEL` (default `gemini-3.8-flash`), but the app no longer calls it.
 
 ## Admin access
 

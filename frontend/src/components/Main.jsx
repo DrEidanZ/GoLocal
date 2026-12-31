@@ -41,6 +41,7 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
   const [position, setPosition] = useState(null);
   const [resetMap, setResetMap] = useState(0);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState([]);
   const [saved, setSaved] = useState(readSavedPlaces);
   const [notifications, setNotifications] = useState([]);
 
@@ -261,10 +262,12 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
 
       {assistantOpen && (
         <AIAssistant
+          messages={chatMessages}
+          setMessages={setChatMessages}
           onClose={() => setAssistantOpen(false)}
           onSelectPlace={(place) => {
             setAssistantOpen(false);
-            selectPlace(normalizePlace(place));
+            selectPlace(place);
           }}
           position={position}
         />

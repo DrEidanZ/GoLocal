@@ -352,4 +352,4 @@ const searchWithAssistant = async (req, res) => {
   }
 };
 
-module.exports = { searchWithAssistant };
+module.exports = { searchWithAssistant, buildFallbackIntent };
