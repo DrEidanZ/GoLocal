@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 
 import { useOrders } from "../hooks/useOrders";
 import { useRestaurants } from "../hooks/useRestaurants";
+import { useUserLocation } from "../hooks/useUserLocation";
 import { normalizePlace } from "../lib/places";
 import { readStoredJSON } from "../lib/storage";
 import CategoryBar from "./categories/CategoryBar";
@@ -10,11 +11,11 @@ import Header from "./layout/Header";
 import OrderPanel from "./orders/OrderPanel";
 import Orders from "./orders/Orders";
 import PlaceCard from "./places/PlaceCard";
-import PlaceList from "./places/PlaceList";
 import Profile from "./profile/Profile";
 import Saved from "./profile/Saved";
 import AIAssistant from "./search/AIAssistant";
 import SearchBar from "./search/SearchBar";
+import Toast from "./ui/Toast";
 
 // The map library is most of the bundle, so it loads after sign-in.
 const MapView = lazy(() => import("./map/MapView"));
@@ -32,21 +33,44 @@ const readSavedPlaces = () => {
   return Array.isArray(places) ? places : [];
 };
 
+let nextMessageId = 1;
+
 function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
   const [tab, setTab] = useState(readStoredTab);
   const [category, setCategory] = useState("Food");
   const [search, setSearch] = useState("");
   const [selectedPlace, setSelectedPlace] = useState(null);
+  const [cardPosition, setCardPosition] = useState(null);
   const [orderPlace, setOrderPlace] = useState(null);
-  const [position, setPosition] = useState(null);
   const [resetMap, setResetMap] = useState(0);
-  const [assistantOpen, setAssistantOpen] = useState(false);
-  const [chatMessages, setChatMessages] = useState([]);
   const [saved, setSaved] = useState(readSavedPlaces);
   const [notifications, setNotifications] = useState([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [toast, setToast] = useState(null);
 
-  const { places, status, refresh } = useRestaurants();
-  const { orders, createOrder, removeOrder } = useOrders(places, onLogout);
+  const showError = useCallback(
+    (message) => setToast({ id: nextMessageId++, message, type: "error" }),
+    []
+  );
+
+  const notify = useCallback((title, message) => {
+    const notification = { id: nextMessageId++, title, message, read: false };
+    setNotifications((current) => [notification, ...current]);
+    setToast({ id: notification.id, message, type: "success" });
+  }, []);
+
+  const handleStatusChange = useCallback(
+    (order) =>
+      notify("Order update", `${order.restaurantName}: ${order.status}.`),
+    [notify]
+  );
+
+  const { places, refresh } = useRestaurants();
+  const { position, locating, locate } = useUserLocation(showError);
+  const { orders, createOrder, removeOrder } = useOrders(places, {
+    onSessionExpired: onLogout,
+    onStatusChange: handleStatusChange,
+  });
 
   const activeTab = tab === "admin" && !user.isAdmin ? "profile" : tab;
 
@@ -72,7 +96,6 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
       ),
     [saved, places]
   );
-  const savedIds = useMemo(() => new Set(saved.map(({ id }) => id)), [saved]);
 
   const query = search.trim().toLowerCase();
   const searchResults = query
@@ -109,105 +132,88 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
         : [...current, place]
     );
 
-  const notify = (message, type = "success") =>
-    setNotifications((current) => [
-      { id: crypto.randomUUID?.() ?? `${Date.now()}`, message, type, read: false },
-      ...current,
-    ]);
+  const toggleNotifications = (isOpen) => {
+    setShowNotifications(isOpen);
+    if (!isOpen) {
+      setNotifications((current) =>
+        current.map((item) => ({ ...item, read: true }))
+      );
+    }
+  };
 
-  const handleOrder = async (place, quantity) => {
-    await createOrder(place, quantity);
-    notify(`Order placed at ${place.name}.`);
+  const finishOrder = () => {
+    setOrderPlace(null);
+    setTab("orders");
+    notify("Order placed", `Your order at ${orderPlace.name} was placed.`);
   };
 
   const handleRemoveOrder = async (orderId) => {
     try {
       await removeOrder(orderId);
     } catch (error) {
-      notify(error.message, "error");
+      showError(error.message);
     }
   };
 
   return (
-    <>
-      <div className={`fixed inset-0 ${activeTab === "explore" ? "" : "invisible"}`}>
+    <div className="relative min-h-screen w-full overflow-hidden bg-gray-50 dark:bg-gray-950">
+      <div
+        className={`fixed inset-0 overflow-hidden ${activeTab === "explore" ? "" : "invisible opacity-0"}`}
+      >
         <Suspense fallback={null}>
           <MapView
             places={categoryPlaces}
             selectedPlace={selectedPlace}
             onPlaceSelect={selectPlace}
+            onCardPositionChange={setCardPosition}
             position={position}
-            setPosition={setPosition}
+            locating={locating}
+            onLocate={locate}
             resetMap={resetMap}
             darkMode={darkMode}
           />
         </Suspense>
 
-        <div className="pointer-events-none absolute inset-0 z-40 flex flex-col justify-between pb-[76px] md:inset-y-4 md:left-4 md:right-auto md:w-[400px] md:justify-start md:gap-3 md:pb-0">
-          <div className="pointer-events-auto relative z-10 rounded-b-3xl bg-white shadow-xl md:rounded-3xl dark:bg-gray-900">
-            <div className="space-y-4 bg-gradient-to-br from-blue-600 to-cyan-500 px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))] md:rounded-t-3xl dark:from-blue-800 dark:to-cyan-800">
-              <Header
-                user={user}
-                notifications={notifications}
-                onNotificationsRead={() =>
-                  setNotifications((current) =>
-                    current.map((item) => ({ ...item, read: true }))
-                  )
-                }
-                onProfile={() => setTab("profile")}
-                darkMode={darkMode}
-                onToggleDarkMode={onToggleDarkMode}
-              />
-              <SearchBar
-                search={search}
-                setSearch={setSearch}
-                results={searchResults}
-                position={position}
-                onSelectPlace={selectPlace}
-                onAskAI={() => setAssistantOpen(true)}
-              />
-            </div>
-            <div className="p-2">
-              <CategoryBar
-                selectedCategory={category}
-                setSelectedCategory={changeCategory}
-              />
-            </div>
-          </div>
-
-          <div className="pointer-events-auto min-h-0">
-            {selectedPlace ? (
-              <PlaceCard
-                key={selectedPlace.id}
-                place={selectedPlace}
-                position={position}
-                isSaved={savedIds.has(selectedPlace.id)}
-                onSave={() => toggleSaved(selectedPlace)}
-                onOrder={() => setOrderPlace(selectedPlace)}
-                onClose={closePlace}
-              />
-            ) : (
-              <PlaceList
-                key={category}
-                category={category}
-                places={categoryPlaces}
-                status={status}
-                position={position}
-                savedIds={savedIds}
-                onSelect={selectPlace}
-                onToggleSaved={toggleSaved}
-              />
-            )}
-          </div>
+        <div className="absolute left-0 right-0 top-0 z-40">
+          <Header
+            notifications={notifications}
+            showNotifications={showNotifications}
+            onToggleNotifications={toggleNotifications}
+            onProfile={() => setTab("profile")}
+            darkMode={darkMode}
+            onToggleDarkMode={onToggleDarkMode}
+          />
+          <SearchBar
+            search={search}
+            setSearch={setSearch}
+            results={searchResults}
+            position={position}
+            onSelectPlace={selectPlace}
+          />
+          <CategoryBar
+            selectedCategory={category}
+            setSelectedCategory={changeCategory}
+          />
+          <AIAssistant onSelectPlace={selectPlace} position={position} />
         </div>
+
+        {/* Hidden while searching so it can't cover the results. */}
+        {selectedPlace && cardPosition && !query && (
+          <PlaceCard
+            key={selectedPlace.id}
+            place={selectedPlace}
+            cardPosition={cardPosition}
+            userPosition={position}
+            isSaved={saved.some((item) => item.id === selectedPlace.id)}
+            onSave={() => toggleSaved(selectedPlace)}
+            onOrder={() => setOrderPlace(selectedPlace)}
+            onClose={closePlace}
+          />
+        )}
       </div>
 
       {activeTab === "orders" && (
-        <Orders
-          orders={orders}
-          onRemove={handleRemoveOrder}
-          onExplore={() => setTab("explore")}
-        />
+        <Orders orders={orders} onRemove={handleRemoveOrder} />
       )}
 
       {activeTab === "saved" && (
@@ -229,6 +235,14 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
           onToggleDarkMode={onToggleDarkMode}
           onSaved={() => setTab("saved")}
           onOrders={() => setTab("orders")}
+          onNotifications={() => {
+            setTab("explore");
+            toggleNotifications(true);
+          }}
+          onLocation={() => {
+            setTab("explore");
+            locate();
+          }}
           onAdmin={() => setTab("admin")}
           onLogout={onLogout}
           onUserUpdate={onUserUpdate}
@@ -252,27 +266,15 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
         <OrderPanel
           place={orderPlace}
           onClose={() => setOrderPlace(null)}
-          onOrder={handleOrder}
-          onDone={() => {
-            setOrderPlace(null);
-            setTab("orders");
-          }}
+          onOrder={createOrder}
+          onDone={finishOrder}
         />
       )}
 
-      {assistantOpen && (
-        <AIAssistant
-          messages={chatMessages}
-          setMessages={setChatMessages}
-          onClose={() => setAssistantOpen(false)}
-          onSelectPlace={(place) => {
-            setAssistantOpen(false);
-            selectPlace(place);
-          }}
-          position={position}
-        />
+      {toast && (
+        <Toast key={toast.id} toast={toast} onClose={() => setToast(null)} />
       )}
-    </>
+    </div>
   );
 }
 

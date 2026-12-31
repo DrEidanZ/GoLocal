@@ -3,17 +3,13 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans:
-    "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
-    sans-serif;
-
-  --animate-rise: rise 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
-  --animate-fade: fade 0.2s ease-out both;
+  --animate-rise: rise 0.25s ease-out;
+  --animate-fade: fade 0.2s ease-out;
 
   @keyframes rise {
     from {
       opacity: 0;
-      transform: translateY(16px);
+      transform: translateY(12px);
     }
   }
 
@@ -24,35 +20,58 @@
   }
 }
 
+* {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root {
+  margin: 0;
   min-height: 100%;
   width: 100%;
 }
 
-html,
-body {
+html {
   background: #f8fafc;
+  transition: background-color 0.25s ease;
 }
 
-html.dark,
-html.dark body {
+html.dark {
   background: #030712;
 }
 
 body {
+  min-height: 100vh;
+  font-family:
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
   color: #111827;
+  background: #f8fafc;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
 }
 
 html.dark body {
   color: #f9fafb;
+  background: #030712;
+}
+
+button,
+input {
+  font: inherit;
 }
 
 button {
   cursor: pointer;
-  touch-action: manipulation;
 }
 
 button,
@@ -61,70 +80,134 @@ input {
   -webkit-tap-highlight-color: transparent;
 }
 
-:focus-visible {
-  outline: 2px solid #3b82f6;
-  outline-offset: 2px;
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(107, 114, 128, 0.35) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(107, 114, 128, 0.3);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 ::selection {
   background: rgba(59, 130, 246, 0.2);
 }
 
-@utility no-scrollbar {
-  scrollbar-width: none;
+:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
 
-  &::-webkit-scrollbar {
-    display: none;
-  }
+/* Hides the bar but keeps its space, so nothing below it shifts. */
+.quiet-scrollbar {
+  scrollbar-color: transparent transparent;
 }
 
 /* Map pins are created outside React, so they are styled here. */
 .place-pin {
   position: relative;
   display: flex;
-  height: 40px;
-  width: 40px;
+  height: 44px;
+  width: 44px;
   align-items: center;
   justify-content: center;
-  border: 3px solid #fff;
+  border: 3px solid var(--pin-color);
   border-radius: 999px;
-  background: var(--pin-color);
-  color: #fff;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.3);
-  transition: transform 0.2s ease;
-}
-
-.place-pin.has-logo {
-  border-color: var(--pin-color);
-  background: #fff;
+  background: linear-gradient(
+    145deg,
+    #fff 30%,
+    color-mix(in srgb, var(--pin-color) 18%, #fff)
+  );
+  color: var(--pin-color);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.22),
+    0 2px 4px rgba(0, 0, 0, 0.12);
+  transition:
+    transform 0.25s ease,
+    box-shadow 0.25s ease;
+  animation: pin-drop 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .place-pin img {
-  height: 26px;
-  width: 26px;
+  height: 30px;
+  width: 30px;
   object-fit: contain;
 }
 
 .place-pin:hover {
-  transform: scale(1.12);
+  transform: scale(1.15);
 }
 
 .place-pin.is-selected {
-  transform: scale(1.3);
+  height: 52px;
+  width: 52px;
+  transform: scale(1.12);
   box-shadow:
-    0 6px 18px rgba(15, 23, 42, 0.35),
-    0 0 0 6px color-mix(in srgb, var(--pin-color) 25%, transparent);
+    0 7px 20px rgba(0, 0, 0, 0.3),
+    0 0 0 5px color-mix(in srgb, var(--pin-color) 20%, transparent);
+}
+
+.place-pin.is-selected img {
+  height: 36px;
+  width: 36px;
+}
+
+.place-pin.is-selected::after,
+.user-pin::after {
+  position: absolute;
+  inset: -8px;
+  border: 2px solid var(--pin-color, #3b82f6);
+  border-radius: 999px;
+  content: "";
+  pointer-events: none;
+  animation: pin-pulse 1.5s ease-out infinite;
 }
 
 .user-pin {
-  height: 20px;
-  width: 20px;
+  height: 22px;
+  width: 22px;
   border: 4px solid #fff;
   border-radius: 999px;
-  background: #2563eb;
+  background: #3b82f6;
   box-shadow:
     0 2px 8px rgba(0, 0, 0, 0.3),
-    0 0 0 8px rgba(37, 99, 235, 0.2);
+    0 0 0 7px rgba(59, 130, 246, 0.2);
+}
+
+@keyframes pin-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+}
+
+@keyframes pin-pulse {
+  from {
+    opacity: 0.7;
+    transform: scale(0.82);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.2);
+  }
+}
+
+/* Keep the required map logo and credits visible above the bottom menu. The
+   extra class outranks the map library styles, which load later. */
+.maplibregl-map .maplibregl-ctrl-bottom-left,
+.maplibregl-map .maplibregl-ctrl-bottom-right {
+  bottom: calc(85px + max(0.5rem, env(safe-area-inset-bottom)));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -132,15 +215,7 @@ input {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-}
-
-/* Keep the required map logo and credits visible above the place cards on
-   phones. The extra class outranks the map library styles, which load later. */
-@media (max-width: 767px) {
-  .maplibregl-map .maplibregl-ctrl-bottom-left,
-  .maplibregl-map .maplibregl-ctrl-bottom-right {
-    bottom: 303px;
   }
 }

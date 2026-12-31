@@ -35,26 +35,30 @@ const createPin = (place, onClick) => {
     const image = document.createElement("img");
     image.src = place.logo;
     image.alt = "";
-    pin.classList.add("has-logo");
     pin.append(image);
   } else {
-    pin.innerHTML = renderToStaticMarkup(<Icon size={19} strokeWidth={2.4} />);
+    pin.innerHTML = renderToStaticMarkup(<Icon size={21} strokeWidth={2.3} />);
   }
 
-  pin.addEventListener("click", onClick);
   root.append(pin);
+  root.addEventListener("click", onClick);
   return { root, pin };
 };
 
-const controlClass =
-  "flex h-11 w-11 items-center justify-center bg-white text-gray-700 transition hover:text-blue-600 active:scale-90 dark:bg-gray-900 dark:text-gray-200 dark:hover:text-blue-400";
+const zoomButtonClass =
+  "flex h-11 w-11 items-center justify-center text-gray-700 transition-all duration-150 hover:bg-blue-50 hover:text-blue-600 active:scale-90 dark:text-gray-200 dark:hover:bg-gray-800 dark:hover:text-blue-400";
+
+const roundButtonClass =
+  "absolute bottom-[155px] z-30 flex h-12 w-12 items-center justify-center rounded-full border border-gray-100 bg-white text-gray-700 shadow-lg transition-all duration-200 hover:scale-105 hover:text-blue-600 hover:shadow-xl active:scale-90 sm:bottom-28 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200";
 
 function MapView({
   places,
   selectedPlace,
   onPlaceSelect,
+  onCardPositionChange,
   position,
-  setPosition,
+  locating,
+  onLocate,
   resetMap,
   darkMode,
 }) {
@@ -65,8 +69,6 @@ function MapView({
   const currentStyle = useRef(getMapStyle(darkMode));
 
   const [isAway, setIsAway] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [notice, setNotice] = useState("");
 
   const selectedId = selectedPlace?.id;
 
@@ -113,7 +115,10 @@ function MapView({
 
     places.forEach((place) => {
       const { root, pin } = createPin(place, () => onPlaceSelect(place));
-      const marker = new maptilersdk.Marker({ element: root })
+      const marker = new maptilersdk.Marker({
+        element: root,
+        anchor: "bottom",
+      })
         .setLngLat(place.coordinates)
         .addTo(map.current);
 
@@ -135,14 +140,29 @@ function MapView({
   }, [selectedId, places]);
 
   useEffect(() => {
-    if (!selectedPlace) return;
+    const instance = map.current;
+    if (!selectedPlace || !instance) return undefined;
 
-    map.current?.flyTo({
+    // The place card floats above its pin, so it follows every map movement.
+    const updateCardPosition = () => {
+      const { x, y } = instance.project(selectedPlace.coordinates);
+      onCardPositionChange({ x, y });
+    };
+
+    updateCardPosition();
+    instance.on("move", updateCardPosition);
+    instance.on("resize", updateCardPosition);
+    instance.flyTo({
       center: selectedPlace.coordinates,
       zoom: PLACE_ZOOM,
-      duration: 900,
+      duration: 1000,
     });
-  }, [selectedPlace]);
+
+    return () => {
+      instance.off("move", updateCardPosition);
+      instance.off("resize", updateCardPosition);
+    };
+  }, [selectedPlace, onCardPositionChange]);
 
   useEffect(() => {
     if (!position) return;
@@ -154,6 +174,7 @@ function MapView({
     }
 
     userMarker.current.setLngLat(position).addTo(map.current);
+    map.current.flyTo({ center: position, zoom: PLACE_ZOOM, duration: 1000 });
   }, [position]);
 
   const recenter = () =>
@@ -163,94 +184,56 @@ function MapView({
     if (resetMap) recenter();
   }, [resetMap]);
 
-  useEffect(() => {
-    if (!notice) return undefined;
-
-    const timer = setTimeout(() => setNotice(""), 4000);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
-  const locateUser = () => {
-    if (!navigator.geolocation) {
-      setNotice("This device doesn't support location.");
-      return;
-    }
-
-    setLocating(true);
-
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        const coordinates = [coords.longitude, coords.latitude];
-        setLocating(false);
-        setPosition(coordinates);
-        map.current?.flyTo({ center: coordinates, zoom: 15, duration: 900 });
-      },
-      (error) => {
-        setLocating(false);
-        setNotice(
-          error.code === 1
-            ? "Allow location access to see places near you."
-            : "We couldn't find your location. Please try again."
-        );
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  };
-
   return (
-    <div className="absolute inset-0">
+    <div className="absolute inset-0 h-full w-full">
       <div ref={container} className="h-full w-full" />
 
-      <div className="absolute bottom-[330px] right-4 z-30 flex flex-col items-end gap-2 md:bottom-6">
-        {isAway && (
-          <button
-            type="button"
-            onClick={recenter}
-            className={`${controlClass} animate-fade rounded-2xl shadow-lg`}
-            aria-label="Back to city view"
-          >
-            <Navigation size={19} />
-          </button>
-        )}
-
-        <div className="hidden overflow-hidden rounded-2xl shadow-lg md:block">
-          <button
-            type="button"
-            onClick={() => map.current?.zoomIn()}
-            className={controlClass}
-            aria-label="Zoom in"
-          >
-            <Plus size={20} />
-          </button>
-          <button
-            type="button"
-            onClick={() => map.current?.zoomOut()}
-            className={controlClass}
-            aria-label="Zoom out"
-          >
-            <Minus size={20} />
-          </button>
-        </div>
-
+      <div className="absolute bottom-[225px] right-4 z-30 flex flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-lg sm:bottom-40 dark:border-gray-700 dark:bg-gray-900">
         <button
           type="button"
-          onClick={locateUser}
-          disabled={locating}
-          className={`${controlClass} rounded-2xl shadow-lg`}
-          aria-label="Show my location"
+          onClick={() => map.current?.zoomIn({ duration: 250 })}
+          className={zoomButtonClass}
+          aria-label="Zoom in"
         >
-          <LocateFixed size={20} className={locating ? "animate-pulse" : ""} />
+          <Plus size={21} strokeWidth={2.2} />
+        </button>
+        <div className="mx-2 border-t border-gray-100 dark:border-gray-700" />
+        <button
+          type="button"
+          onClick={() => map.current?.zoomOut({ duration: 250 })}
+          className={zoomButtonClass}
+          aria-label="Zoom out"
+        >
+          <Minus size={21} strokeWidth={2.2} />
         </button>
       </div>
 
-      {notice && (
-        <p
-          role="status"
-          className="animate-rise absolute bottom-[330px] left-4 right-20 z-30 rounded-2xl bg-gray-900 px-4 py-3 text-sm font-medium text-white shadow-lg md:bottom-6 md:left-auto md:right-20 md:w-80"
-        >
-          {notice}
-        </p>
-      )}
+      <button
+        type="button"
+        onClick={recenter}
+        className={`left-4 ${roundButtonClass} ${
+          isAway ? "" : "pointer-events-none scale-75 opacity-0"
+        }`}
+        aria-label="Recenter map"
+      >
+        <Navigation size={21} strokeWidth={2.2} />
+      </button>
+
+      <button
+        type="button"
+        onClick={onLocate}
+        disabled={locating}
+        className={`right-4 ${roundButtonClass} ${
+          position ? "text-blue-600 dark:text-blue-400" : ""
+        }`}
+        aria-label="Locate me"
+      >
+        <LocateFixed
+          size={22}
+          strokeWidth={2.2}
+          className={locating ? "animate-spin text-blue-500" : ""}
+        />
+      </button>
     </div>
   );
 }

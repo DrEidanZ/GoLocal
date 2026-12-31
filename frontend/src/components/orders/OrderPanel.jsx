@@ -1,134 +1,175 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { Check, Minus, Plus, X } from "lucide-react";
+import { Check, Minus, Plus, ShoppingBag, Truck, X } from "lucide-react";
 
 import { DELIVERY_FEE, getUnitPrice } from "../../lib/orders";
 import { formatPrice } from "../../lib/places";
-import PlaceLogo from "../ui/PlaceLogo";
 
-const MAX_QUANTITY = 99;
-
-const stepClass =
-  "flex h-9 w-9 items-center justify-center rounded-full bg-white text-gray-700 shadow-sm transition active:scale-90 disabled:opacity-40 dark:bg-gray-700 dark:text-white";
+const MAX_QUANTITY = 20;
 
 function OrderPanel({ place, onClose, onOrder, onDone }) {
   const [quantity, setQuantity] = useState(1);
-  const [status, setStatus] = useState("idle");
+  const [status, setStatus] = useState("editing");
   const [error, setError] = useState("");
 
   const price = getUnitPrice(place);
   const subtotal = price * quantity;
-  const isBusy = status !== "idle";
+  const isPlacing = status === "placing";
+  const isPlaced = status === "placed";
+
+  useEffect(() => {
+    if (!isPlaced) return undefined;
+
+    const timer = setTimeout(onDone, 1800);
+    return () => clearTimeout(timer);
+    // Runs once, when the order is accepted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaced]);
 
   const handleOrder = async () => {
-    setStatus("placing");
     setError("");
+    setStatus("placing");
 
     try {
       await onOrder(place, quantity);
       setStatus("placed");
-      setTimeout(onDone, 1400);
-    } catch (requestError) {
-      setStatus("idle");
-      setError(requestError.message || "Failed to place order.");
+    } catch (orderError) {
+      setStatus("editing");
+      setError(
+        orderError instanceof TypeError
+          ? "Can't reach GoLocal right now. Your order was not placed."
+          : orderError.message
+      );
     }
   };
 
   return (
-    <div
-      className="animate-fade fixed inset-0 z-[100] flex items-end justify-center bg-gray-950/50 sm:items-center"
-      onClick={isBusy ? undefined : onClose}
-    >
-      <section
+    <div className="animate-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-3 dark:bg-black/60">
+      <div
         role="dialog"
         aria-modal="true"
         aria-label={`Order from ${place.name}`}
-        onClick={(event) => event.stopPropagation()}
-        className="animate-rise w-full max-w-md rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-3xl dark:bg-gray-900"
+        className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-gray-900"
       >
-        {status === "placed" ? (
-          <div className="py-10 text-center" role="status">
-            <div className="animate-rise mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-green-500 text-white">
-              <Check size={32} strokeWidth={3} />
+        <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-500 dark:bg-blue-950/40 dark:text-blue-400">
+              <ShoppingBag size={18} />
             </div>
-            <h2 className="mt-4 text-xl font-extrabold text-gray-900 dark:text-white">
-              Order placed
+            <div>
+              <h2 className="text-sm font-bold text-gray-900 dark:text-white">
+                Order Now
+              </h2>
+              <p className="max-w-40 truncate text-xs text-gray-500 dark:text-gray-400">
+                {place.name}
+              </p>
+            </div>
+          </div>
+
+          {status === "editing" && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500 transition duration-150 hover:bg-gray-200 active:scale-90 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"
+              aria-label="Close order"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+
+        {isPlaced ? (
+          <div className="animate-rise flex flex-col items-center justify-center px-5 py-10 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-green-100 text-green-600 ring-4 ring-green-500/20 dark:bg-green-950/40 dark:text-green-400">
+              <Check size={30} strokeWidth={3} />
+            </div>
+            <h2 className="mt-4 text-lg font-bold text-gray-900 dark:text-white">
+              Order Placed!
             </h2>
             <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-              Taking you to your orders…
+              {place.name} received your order.
             </p>
           </div>
         ) : (
-          <>
-            <div className="flex items-center gap-3">
-              <PlaceLogo place={place} />
-              <h2 className="min-w-0 flex-1 truncate text-lg font-extrabold text-gray-900 dark:text-white">
-                {place.name}
-              </h2>
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={isBusy}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-gray-100 text-gray-500 disabled:opacity-40 dark:bg-gray-800 dark:text-gray-300"
-                aria-label="Close order"
-              >
-                <X size={17} />
-              </button>
-            </div>
-
-            <div className="mt-5 flex items-center justify-between rounded-2xl bg-gray-50 p-4 dark:bg-gray-800">
-              <div>
-                <p className="text-sm font-bold text-gray-900 dark:text-white">
+          <div className="p-4">
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-gray-50 px-3 py-3 dark:bg-gray-800">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-gray-900 dark:text-white">
                   {place.item || "Food order"}
-                </p>
-                <p className="text-sm text-gray-500 dark:text-gray-400">
+                </h3>
+                <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                   {formatPrice(price)} each
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex shrink-0 items-center gap-1 rounded-xl border border-gray-200 bg-white p-1 shadow-sm dark:border-gray-700 dark:bg-gray-900">
                 <button
                   type="button"
                   onClick={() => setQuantity((value) => value - 1)}
-                  disabled={isBusy || quantity <= 1}
-                  className={stepClass}
-                  aria-label="Fewer"
+                  disabled={isPlacing || quantity <= 1}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-600 transition duration-150 hover:bg-gray-100 active:scale-90 disabled:opacity-30 dark:text-gray-300 dark:hover:bg-gray-800"
+                  aria-label="Decrease quantity"
                 >
-                  <Minus size={16} />
+                  <Minus size={14} />
                 </button>
-                <span
-                  aria-live="polite"
-                  className="w-6 text-center font-bold tabular-nums text-gray-900 dark:text-white"
-                >
+                <span className="w-6 text-center text-sm font-bold text-gray-900 dark:text-white">
                   {quantity}
                 </span>
                 <button
                   type="button"
                   onClick={() => setQuantity((value) => value + 1)}
-                  disabled={isBusy || quantity >= MAX_QUANTITY}
-                  className={stepClass}
-                  aria-label="More"
+                  disabled={isPlacing || quantity >= MAX_QUANTITY}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white transition duration-150 hover:bg-blue-700 active:scale-90 disabled:opacity-30"
+                  aria-label="Increase quantity"
                 >
-                  <Plus size={16} />
+                  <Plus size={14} />
                 </button>
               </div>
             </div>
 
-            <dl className="mt-5 space-y-2 text-sm text-gray-600 dark:text-gray-300">
-              <div className="flex justify-between">
-                <dt>Subtotal</dt>
-                <dd className="tabular-nums">{formatPrice(subtotal)}</dd>
+            <div className="mt-3 flex items-center gap-2.5 rounded-xl bg-blue-50 px-3 py-2.5 dark:bg-blue-950/40">
+              <Truck size={16} className="shrink-0 text-blue-500" />
+              <div>
+                <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                  Delivery
+                </p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Current location
+                </p>
               </div>
-              <div className="flex justify-between">
-                <dt>Delivery fee</dt>
-                <dd className="tabular-nums">{formatPrice(DELIVERY_FEE)}</dd>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <div className="flex justify-between text-xs">
+                <span className="text-gray-500 dark:text-gray-400">
+                  Subtotal
+                </span>
+                <span className="font-medium text-gray-800 dark:text-gray-200">
+                  {formatPrice(subtotal)}
+                </span>
               </div>
-            </dl>
+              <div className="flex justify-between text-xs">
+                <span className="text-gray-500 dark:text-gray-400">
+                  Delivery
+                </span>
+                <span className="font-medium text-gray-800 dark:text-gray-200">
+                  {formatPrice(DELIVERY_FEE)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-gray-100 pt-2.5 dark:border-gray-800">
+                <span className="text-sm font-bold text-gray-900 dark:text-white">
+                  Total
+                </span>
+                <span className="text-lg font-extrabold text-blue-600 dark:text-blue-400">
+                  {formatPrice(subtotal + DELIVERY_FEE)}
+                </span>
+              </div>
+            </div>
 
             {error && (
               <p
                 role="alert"
-                className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-600 dark:bg-red-500/15 dark:text-red-300"
+                className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-xs font-medium text-red-600 dark:bg-red-950/30 dark:text-red-400"
               >
                 {error}
               </p>
@@ -137,17 +178,34 @@ function OrderPanel({ place, onClose, onOrder, onDone }) {
             <button
               type="button"
               onClick={handleOrder}
-              disabled={isBusy}
-              className="mt-5 flex h-14 w-full items-center justify-between rounded-2xl bg-blue-600 px-5 font-bold text-white transition hover:bg-blue-700 active:scale-[0.98] disabled:opacity-70"
+              disabled={isPlacing}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-3 text-sm font-bold text-white shadow-md shadow-blue-500/25 transition duration-200 hover:from-blue-700 hover:to-blue-600 active:scale-95 disabled:cursor-wait"
             >
-              <span>{isBusy ? "Placing order…" : "Place order"}</span>
-              <span className="tabular-nums">
-                {formatPrice(subtotal + DELIVERY_FEE)}
-              </span>
+              {isPlacing ? (
+                <>
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                  Placing Order...
+                </>
+              ) : (
+                <>
+                  <ShoppingBag size={17} />
+                  Proceed to Order
+                </>
+              )}
             </button>
-          </>
+
+            {!isPlacing && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-1 w-full rounded-xl px-4 py-2 text-xs font-semibold text-gray-500 transition duration-150 hover:bg-gray-50 active:scale-95 dark:text-gray-400 dark:hover:bg-gray-800"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         )}
-      </section>
+      </div>
     </div>
   );
 }

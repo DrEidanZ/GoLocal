@@ -1,42 +1,143 @@
-import { Compass, Heart, Package, User } from "lucide-react";
+import {
+  Compass,
+  Package,
+  Heart,
+  User,
+} from "lucide-react";
 
-const TABS = [
-  { icon: Compass, label: "Explore", value: "explore" },
-  { icon: Package, label: "Orders", value: "orders" },
-  { icon: Heart, label: "Saved", value: "saved" },
-  { icon: User, label: "Profile", value: "profile" },
+const navigation = [
+  {
+    icon: Compass,
+    label: "Explore",
+    value: "explore",
+  },
+  {
+    icon: Package,
+    label: "Orders",
+    value: "orders",
+  },
+  {
+    icon: Heart,
+    label: "Saved",
+    value: "saved",
+  },
+  {
+    icon: User,
+    label: "Profile",
+    value: "profile",
+  },
 ];
 
 function BottomNav({ activeTab, setActiveTab }) {
   return (
     <nav
-      aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-gray-100 bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 md:inset-x-auto md:bottom-5 md:left-1/2 md:-translate-x-1/2 md:rounded-3xl md:border-0 md:pb-2 md:shadow-2xl dark:border-gray-800 dark:bg-gray-900"
+      className="
+        fixed
+        bottom-0
+        left-0
+        right-0
+        z-50
+        border-t
+        border-gray-200/70
+        bg-white/90
+        px-2
+        pb-[max(0.5rem,env(safe-area-inset-bottom))]
+        pt-2
+        shadow-[0_-8px_30px_rgba(0,0,0,0.08)]
+        backdrop-blur-xl
+        dark:border-gray-800/80
+        dark:bg-gray-950/90
+        dark:shadow-[0_-8px_30px_rgba(0,0,0,0.3)]
+      "
     >
-      <div className="mx-auto flex max-w-md justify-around">
-        {TABS.map(({ icon: Icon, label, value }) => {
-          const isActive = activeTab === value;
+      <div className="mx-auto flex max-w-lg items-center justify-around">
+        {navigation.map((item) => {
+          const Icon = item.icon;
+          const isActive =
+            activeTab === item.value;
 
           return (
             <button
-              key={value}
+              key={item.value}
               type="button"
-              onClick={() => setActiveTab(value)}
               aria-current={isActive ? "page" : undefined}
-              className={`flex w-20 flex-col items-center gap-1 text-[11px] transition active:scale-95 ${
-                isActive
-                  ? "font-bold text-blue-600 dark:text-blue-400"
-                  : "font-semibold text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-              }`}
+              onClick={() =>
+                setActiveTab(item.value)
+              }
+              className={`
+                relative
+                flex
+                min-w-[64px]
+                flex-col
+                items-center
+                gap-1
+                rounded-2xl
+                px-3
+                py-1.5
+                text-[11px]
+                font-semibold
+                transition-all
+                duration-200
+                active:scale-90
+                ${
+                  isActive
+                    ? "text-blue-600 dark:text-blue-400"
+                    : "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                }
+              `}
             >
               <span
-                className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors ${
-                  isActive ? "bg-blue-100 dark:bg-blue-500/20" : ""
-                }`}
+                className={`
+                  absolute
+                  -top-2
+                  h-1
+                  w-8
+                  rounded-full
+                  transition-all
+                  duration-200
+                  ${
+                    isActive
+                      ? "bg-gradient-to-r from-blue-600 to-cyan-500 opacity-100"
+                      : "bg-transparent opacity-0"
+                  }
+                `}
+              />
+
+              <span
+                className={`
+                  flex
+                  h-9
+                  w-12
+                  items-center
+                  justify-center
+                  rounded-xl
+                  transition-all
+                  duration-200
+                  ${
+                    isActive
+                      ? "bg-blue-50 dark:bg-blue-950/50"
+                      : "bg-transparent"
+                  }
+                `}
               >
-                <Icon size={20} strokeWidth={isActive ? 2.5 : 2} />
+                <Icon
+                  size={20}
+                  strokeWidth={
+                    isActive ? 2.5 : 2
+                  }
+                  className={`
+                    transition-transform
+                    duration-200
+                    ${
+                      isActive
+                        ? "scale-110"
+                        : ""
+                    }
+                  `}
+                />
               </span>
-              {label}
+
+              {item.label}
             </button>
           );
         })}

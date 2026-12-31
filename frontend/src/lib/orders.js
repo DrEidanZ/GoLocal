@@ -26,10 +26,12 @@ export const normalizeOrder = (order, places) => {
     logo: place?.logo || "",
     item: item.name || "Food order",
     quantity,
+    unitPrice,
     subtotal,
     deliveryFee: DELIVERY_FEE,
     total: Number.isFinite(total) ? total : subtotal + DELIVERY_FEE,
     status: order.status || "Placed",
     createdAt: order.createdAt,
+    address: order.address || "",
   };
 };

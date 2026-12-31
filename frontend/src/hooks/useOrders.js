@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { API_BASE_URL, getAuthHeaders } from "../lib/api";
 import { DELIVERY_FEE, getUnitPrice, normalizeOrder } from "../lib/orders";
@@ -22,13 +22,21 @@ const request = async (path, options = {}) => {
   return data;
 };
 
-export function useOrders(places, onSessionExpired) {
+export function useOrders(places, { onSessionExpired, onStatusChange }) {
   const [rawOrders, setRawOrders] = useState([]);
+  const knownStatuses = useRef(new Map());
 
   const refresh = useCallback(async () => {
     try {
       const data = await request("/my");
-      setRawOrders(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data) ? data : [];
+
+      list.forEach((order) => {
+        const known = knownStatuses.current.get(order.id);
+        if (known && known !== order.status) onStatusChange(order);
+        knownStatuses.current.set(order.id, order.status);
+      });
+      setRawOrders(list);
     } catch (error) {
       if (error.status === 401 || error.status === 403) {
         onSessionExpired();
@@ -36,7 +44,7 @@ export function useOrders(places, onSessionExpired) {
       }
       console.error("Error fetching orders:", error);
     }
-  }, [onSessionExpired]);
+  }, [onSessionExpired, onStatusChange]);
 
   usePolling(refresh);
 

@@ -8,33 +8,25 @@ export const CATEGORIES = [
     name: "Food",
     icon: Utensils,
     color: "#f97316",
-    heading: "Food near you",
     tile: "bg-orange-50 text-orange-500 dark:bg-orange-500/15 dark:text-orange-400",
-    art: "from-orange-400 to-rose-500",
   },
   {
     name: "Hotels",
     icon: Hotel,
     color: "#8b5cf6",
-    heading: "Places to stay",
     tile: "bg-violet-50 text-violet-500 dark:bg-violet-500/15 dark:text-violet-400",
-    art: "from-violet-400 to-indigo-600",
   },
   {
     name: "Delivery",
     icon: Package,
     color: "#16a34a",
-    heading: "Delivery services",
     tile: "bg-green-50 text-green-600 dark:bg-green-500/15 dark:text-green-400",
-    art: "from-emerald-400 to-green-600",
   },
   {
     name: "Rides",
     icon: Car,
     color: "#2563eb",
-    heading: "Get a ride",
     tile: "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400",
-    art: "from-sky-400 to-blue-600",
   },
 ];
 
