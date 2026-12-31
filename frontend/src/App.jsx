@@ -8,6 +8,7 @@ import Header from "./components/layout/Header";
 import BottomNav from "./components/layout/BottomNav";
 
 import SearchBar from "./components/search/SearchBar";
+import AIAssistant from "./components/search/AIAssistant";
 import CategoryBar from "./components/categories/CategoryBar";
 
 import MapView from "./components/map/MapView";
@@ -27,17 +28,23 @@ import {
   CheckCircle,
   X,
 } from "lucide-react";
+import { API_BASE_URL as API_URL } from "./lib/api";
 
-const API_URL = "http://localhost:5000";
+const readStoredJSON = (key, fallback) => {
+  try {
+    const stored = localStorage.getItem(key);
+    return stored ? JSON.parse(stored) : fallback;
+  } catch (error) {
+    console.warn(`Could not read ${key} from local storage.`, error);
+    localStorage.removeItem(key);
+    return fallback;
+  }
+};
 
 function App() {
   const [user, setUser] = useState(() => {
-    const savedUser =
-      localStorage.getItem("golocal-user");
-
-    return savedUser
-      ? JSON.parse(savedUser)
-      : null;
+    const storedUser = readStoredJSON("golocal-user", null);
+    return storedUser && typeof storedUser === "object" ? storedUser : null;
   });
 
   const [showRegister, setShowRegister] =
@@ -84,12 +91,8 @@ function App() {
     useState([]);
 
   const [saved, setSaved] = useState(() => {
-    const stored =
-      localStorage.getItem("golocal-saved");
-
-    return stored
-      ? JSON.parse(stored)
-      : [];
+    const storedPlaces = readStoredJSON("golocal-saved", []);
+    return Array.isArray(storedPlaces) ? storedPlaces : [];
   });
 
   const [orders, setOrders] =
@@ -152,8 +155,8 @@ function App() {
           );
         }
 
-        const data =
-          await response.json();
+        const data = await response.json();
+        const restaurantList = Array.isArray(data) ? data : [];
 
         setRestaurants(
           (currentRestaurants) => {
@@ -163,13 +166,13 @@ function App() {
               );
 
             const newData =
-              JSON.stringify(data);
+              JSON.stringify(restaurantList);
 
             if (currentData === newData) {
               return currentRestaurants;
             }
 
-            return data;
+            return restaurantList;
           }
         );
       } catch (error) {
@@ -180,15 +183,20 @@ function App() {
       }
     };
 
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchRestaurants();
+      }
+    };
+
     fetchRestaurants();
+    const interval = setInterval(refreshWhenVisible, 15000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
 
-    const interval = setInterval(
-      fetchRestaurants,
-      5000
-    );
-
-    return () =>
+    return () => {
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, [user]);
 
   const fetchMyOrders = useCallback(
@@ -220,18 +228,22 @@ function App() {
           }
         );
 
-        const data =
-          await response.json();
+        const data = await response.json();
+
+        if (response.status === 401 || response.status === 403) {
+          localStorage.removeItem("golocal-token");
+          localStorage.removeItem("golocal-user");
+          setUser(null);
+          setOrders([]);
+          return [];
+        }
 
         if (!response.ok) {
-          throw new Error(
-            data.message ||
-              "Failed to fetch orders."
-          );
+          throw new Error(data.message || "Failed to fetch orders.");
         }
 
         const normalizedOrders =
-          data
+          (Array.isArray(data) ? data : [])
             .map((order) =>
               normalizeOrder(
                 order,
@@ -261,15 +273,20 @@ function App() {
       return;
     }
 
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchMyOrders();
+      }
+    };
+
     fetchMyOrders();
+    const interval = setInterval(refreshWhenVisible, 15000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
 
-    const interval = setInterval(
-      fetchMyOrders,
-      5000
-    );
-
-    return () =>
+    return () => {
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, [user, fetchMyOrders]);
 
   useEffect(() => {
@@ -343,6 +360,47 @@ function App() {
     setOrderPlace(null);
     setTab("explore");
   };
+
+  useEffect(() => {
+    if (!user) return undefined;
+
+    const token = localStorage.getItem("golocal-token");
+    if (!token) {
+      localStorage.removeItem("golocal-user");
+      setUser(null);
+      setOrders([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    fetch(`${API_URL}/api/users/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((response) => {
+        if ((response.status === 401 || response.status === 403) && !cancelled) {
+          localStorage.removeItem("golocal-token");
+          localStorage.removeItem("golocal-user");
+          setUser(null);
+          setOrders([]);
+          setTab("explore");
+          return null;
+        }
+        if (!response.ok) {
+          throw new Error("Could not verify the current session.");
+        }
+        return response.json();
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          console.warn("Session verification could not complete:", error.message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   const addNotification = (message) => {
     const notification = {
@@ -616,13 +674,9 @@ function App() {
         return true;
       }
 
-      return restaurant.name
-        ?.toLowerCase()
-        .includes(
-          search
-            .trim()
-            .toLowerCase()
-        );
+      const query = search.trim().toLowerCase();
+      return [restaurant.name, restaurant.description, restaurant.category]
+        .some((value) => String(value || "").toLowerCase().includes(query));
     })
     .slice(0, 10);
 
@@ -714,6 +768,11 @@ function App() {
           <CategoryBar
             category={category}
             setCategory={setCategory}
+          />
+
+          <AIAssistant
+            onSelectPlace={handlePlaceSelect}
+            position={position}
           />
         </div>
 

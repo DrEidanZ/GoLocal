@@ -10,11 +10,7 @@ import {
   X,
 } from "lucide-react";
 
-const API_BASE_URL =
-  window.location.hostname === "localhost" ||
-  window.location.hostname === "127.0.0.1"
-    ? "http://localhost:5000"
-    : `http://${window.location.hostname}:5000`;
+import { API_BASE_URL } from "../../lib/api";
 
 function AdminRestaurants({ onBack }) {
   const [restaurants, setRestaurants] = useState([]);
@@ -28,6 +24,7 @@ function AdminRestaurants({ onBack }) {
     latitude: "",
     longitude: "",
     logo: "",
+    price: "",
   });
 
   const [adding, setAdding] = useState(false);
@@ -93,6 +90,7 @@ function AdminRestaurants({ onBack }) {
       latitude: "",
       longitude: "",
       logo: "",
+      price: "",
     });
 
     setEditingId(null);
@@ -140,6 +138,7 @@ function AdminRestaurants({ onBack }) {
             latitude: Number(form.latitude),
             longitude: Number(form.longitude),
             logo: form.logo.trim(),
+            price: form.price,
           }),
         }
       );
@@ -202,6 +201,10 @@ function AdminRestaurants({ onBack }) {
           ? String(restaurant.longitude)
           : "",
       logo: restaurant.logo || "",
+      price:
+        restaurant.price !== null && restaurant.price !== undefined
+          ? String(restaurant.price)
+          : "",
     });
 
     window.scrollTo({
@@ -428,6 +431,25 @@ function AdminRestaurants({ onBack }) {
 
               <div>
                 <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Starting Price (₱)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  name="price"
+                  value={form.price}
+                  onChange={handleChange}
+                  placeholder="e.g. 120"
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Optional estimate for filtering. This is not a menu-item price.
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
                   Logo URL
                 </label>
                 <input
@@ -536,6 +558,9 @@ function AdminRestaurants({ onBack }) {
                       </p>
                       <p className="truncate text-xs text-gray-500 dark:text-gray-400">
                         {restaurant.category}
+                        {restaurant.price !== null && restaurant.price !== undefined
+                          ? ` · From ₱${Number(restaurant.price).toLocaleString()}`
+                          : " · No starting price"}
                       </p>
                       <p className="mt-0.5 text-[11px] text-gray-400">
                         {restaurant.latitude}, {restaurant.longitude}

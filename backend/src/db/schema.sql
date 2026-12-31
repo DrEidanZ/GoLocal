@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS restaurants (
   latitude DOUBLE PRECISION NOT NULL,
   longitude DOUBLE PRECISION NOT NULL,
   logo TEXT NOT NULL DEFAULT '',
+  price NUMERIC(10, 2),
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -40,3 +41,6 @@ ON orders ("createdAt" DESC);
 
 CREATE INDEX IF NOT EXISTS idx_restaurants_createdAt
 ON restaurants ("createdAt" DESC);
+
+-- Safe upgrade for existing Neon databases.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS price NUMERIC(10, 2);

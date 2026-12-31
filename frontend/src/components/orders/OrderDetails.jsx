@@ -19,7 +19,7 @@ function OrderDetails({
     return null;
   }
 
-  const price = 150;
+  const price = Number(place.price) || 99;
   const subtotal = price * quantity;
   const deliveryFee = 49;
   const total = subtotal + deliveryFee;

@@ -12,8 +12,12 @@ pool.on("error", (error) => {
 const connectDB = async () => {
   try {
     await pool.query("SELECT 1");
+    await pool.query(
+      "ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS price NUMERIC(10, 2)"
+    );
 
     console.log("Neon PostgreSQL connected successfully.");
+    console.log("Restaurant starting-price column verified.");
   } catch (error) {
     console.error(
       "Neon PostgreSQL connection failed:",

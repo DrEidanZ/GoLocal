@@ -6,6 +6,8 @@ import {
   UserPlus,
 } from "lucide-react";
 
+import { API_BASE_URL } from "../lib/api";
+
 function Register({ onRegister, onBackToLogin }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -37,7 +39,7 @@ function Register({ onRegister, onBackToLogin }) {
       setLoading(true);
 
       const response = await fetch(
-        "http://localhost:5000/api/auth/register",
+        `${API_BASE_URL}/api/auth/register`,
         {
           method: "POST",
           headers: {

@@ -17,7 +17,7 @@ import {
   Save,
 } from "lucide-react";
 
-const API_URL = "http://localhost:5000";
+import { API_BASE_URL as API_URL } from "../../lib/api";
 
 function Profile({
   user,

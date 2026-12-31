@@ -1,4 +1,5 @@
 
+const { randomUUID } = require("node:crypto");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
@@ -33,9 +34,13 @@ const register = async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    if (!name || !email || !password) {
+    if (
+      typeof name !== "string" || !name.trim() || name.trim().length > 100 ||
+      typeof email !== "string" || !email.trim() || email.trim().length > 254 ||
+      typeof password !== "string" || !password
+    ) {
       return res.status(400).json({
-        message: "Name, email, and password are required.",
+        message: "Enter a valid name, email, and password.",
       });
     }
 
@@ -72,7 +77,7 @@ const register = async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, $6)
       RETURNING *`,
       [
-        Date.now().toString(),
+        randomUUID(),
         name.trim(),
         normalizedEmail,
         "",
@@ -108,9 +113,12 @@ const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (
+      typeof email !== "string" || !email.trim() || email.trim().length > 254 ||
+      typeof password !== "string" || !password
+    ) {
       return res.status(400).json({
-        message: "Email and password are required.",
+        message: "Enter a valid email and password.",
       });
     }
 

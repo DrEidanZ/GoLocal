@@ -1,4 +1,5 @@
 
+const { randomUUID } = require("node:crypto");
 const { pool } = require("../db");
 
 const getRestaurants = async (req, res) => {
@@ -28,15 +29,33 @@ const createRestaurant = async (req, res) => {
       latitude,
       longitude,
       logo,
+      price,
     } = req.body;
 
+    const normalizedLatitude = Number(latitude);
+    const normalizedLongitude = Number(longitude);
+
     if (
-      !name ||
-      latitude === undefined ||
-      longitude === undefined
+      typeof name !== "string" || !name.trim() || name.trim().length > 160 ||
+      !Number.isFinite(normalizedLatitude) || normalizedLatitude < -90 || normalizedLatitude > 90 ||
+      !Number.isFinite(normalizedLongitude) || normalizedLongitude < -180 || normalizedLongitude > 180
     ) {
       return res.status(400).json({
-        message: "Name, latitude, and longitude are required.",
+        message: "Enter a restaurant name and valid latitude and longitude.",
+      });
+    }
+
+    const normalizedPrice =
+      price === "" || price === undefined || price === null
+        ? null
+        : Number(price);
+
+    if (
+      normalizedPrice !== null &&
+      (!Number.isFinite(normalizedPrice) || normalizedPrice < 0)
+    ) {
+      return res.status(400).json({
+        message: "Starting price must be a valid non-negative number.",
       });
     }
 
@@ -48,18 +67,20 @@ const createRestaurant = async (req, res) => {
         category,
         latitude,
         longitude,
-        logo
+        logo,
+        price
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *`,
       [
-        String(Date.now()),
-        name,
-        description || "",
+        randomUUID(),
+        name.trim(),
+        String(description || "").slice(0, 1000),
         category || "Food",
-        Number(latitude),
-        Number(longitude),
+        normalizedLatitude,
+        normalizedLongitude,
         logo || "",
+        normalizedPrice,
       ]
     );
 
@@ -85,15 +106,33 @@ const updateRestaurant = async (req, res) => {
       latitude,
       longitude,
       logo,
+      price,
     } = req.body;
 
+    const normalizedLatitude = Number(latitude);
+    const normalizedLongitude = Number(longitude);
+
     if (
-      !name ||
-      latitude === undefined ||
-      longitude === undefined
+      typeof name !== "string" || !name.trim() || name.trim().length > 160 ||
+      !Number.isFinite(normalizedLatitude) || normalizedLatitude < -90 || normalizedLatitude > 90 ||
+      !Number.isFinite(normalizedLongitude) || normalizedLongitude < -180 || normalizedLongitude > 180
     ) {
       return res.status(400).json({
-        message: "Name, latitude, and longitude are required.",
+        message: "Enter a restaurant name and valid latitude and longitude.",
+      });
+    }
+
+    const normalizedPrice =
+      price === "" || price === undefined || price === null
+        ? null
+        : Number(price);
+
+    if (
+      normalizedPrice !== null &&
+      (!Number.isFinite(normalizedPrice) || normalizedPrice < 0)
+    ) {
+      return res.status(400).json({
+        message: "Starting price must be a valid non-negative number.",
       });
     }
 
@@ -105,16 +144,18 @@ const updateRestaurant = async (req, res) => {
          category = $3,
          latitude = $4,
          longitude = $5,
-         logo = $6
-       WHERE id = $7
+         logo = $6,
+         price = $7
+       WHERE id = $8
        RETURNING *`,
       [
-        name,
-        description || "",
+        name.trim(),
+        String(description || "").slice(0, 1000),
         category || "Food",
-        Number(latitude),
-        Number(longitude),
+        normalizedLatitude,
+        normalizedLongitude,
         logo || "",
+        normalizedPrice,
         req.params.id,
       ]
     );

@@ -1,4 +1,5 @@
 
+const { randomUUID } = require("node:crypto");
 const bcrypt = require("bcryptjs");
 
 const { pool } = require("../db");
@@ -23,7 +24,9 @@ const getUsers = async (req, res) => {
         "profileImage",
         "createdAt"
       FROM users
-      ORDER BY "createdAt" DESC`
+      WHERE id = $1
+      ORDER BY "createdAt" DESC`,
+      [req.user.id]
     );
 
     res.json(result.rows.map(sanitizeUser));
@@ -126,7 +129,7 @@ const createUser = async (req, res) => {
         "profileImage",
         "createdAt"`,
       [
-        Date.now().toString(),
+        randomUUID(),
         name.trim(),
         normalizedEmail,
         phone || "",
@@ -237,6 +240,9 @@ const updateCurrentUser = async (req, res) => {
 
 const updateUser = async (req, res) => {
   try {
+    if (String(req.params.id) !== String(req.user.id)) {
+      return res.status(403).json({ message: "You can only update your own account." });
+    }
     const {
       name,
       email,
@@ -318,6 +324,9 @@ const updateUser = async (req, res) => {
 
 const deleteUser = async (req, res) => {
   try {
+    if (String(req.params.id) !== String(req.user.id)) {
+      return res.status(403).json({ message: "You can only delete your own account." });
+    }
     const result = await pool.query(
       "DELETE FROM users WHERE id = $1 RETURNING id",
       [req.params.id]

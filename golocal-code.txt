@@ -1,0 +1,2554 @@
+﻿
+
+========== backend/src/controllers/assistantController.js ==========
+
+
+const { pool } = require("../db");
+
+const ASSISTANT_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const TIMEOUT_MS = 8000;
+
+const requestGemini = async (model, apiKey, prompt, instructions) => {
+  let response;
+
+  try {
+    response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: instructions }] },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+            maxOutputTokens: 250,
+          },
+        }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }
+    );
+  } catch (error) {
+    const timeout = new Error(
+      error.name === "TimeoutError"
+        ? "Gemini timed out."
+        : "Gemini connection failed."
+    );
+    timeout.status = 503;
+    throw timeout;
+  }
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const error = new Error(
+      response.status === 429
+        ? "Gemini API quota or rate limit reached."
+        : response.status >= 500
+          ? "Gemini is temporarily unavailable."
+          : data.error?.message || "Gemini request failed."
+    );
+
+    error.status = response.status;
+    throw error;
+  }
+
+  const content = data.candidates?.[0]?.content?.parts
+    ?.map((part) => part.text || "")
+    .join("")
+    .trim();
+
+  if (!content) {
+    const error = new Error("Gemini returned an empty response.");
+    error.status = 502;
+    throw error;
+  }
+
+  return content;
+};
+
+const parseSearchIntent = async (message) => {
+  const apiKey = process.env.GEMINI_API_KEY;
+
+  if (!apiKey) {
+    const error = new Error("Gemini API key is not configured.");
+    error.status = 503;
+    throw error;
+  }
+
+  const instructions = [
+    "Convert the user's GoLocal search request into restaurant filters.",
+    "Return only valid JSON with exactly these fields:",
+    'category: "Food", "Hotels", "Delivery", "Rides", or null.',
+    "keywords: array of up to 5 short search terms.",
+    "minPrice: number or null, in Philippine pesos.",
+    "maxPrice: number or null, in Philippine pesos.",
+    'sortBy: "price_asc", "price_desc", or "relevance".',
+    "If affordable or cheap is requested without an amount, maxPrice is 200.",
+    "Only apply price limits when the user requests a budget.",
+    "Never invent restaurants, menus, prices, or ratings.",
+    "For unrelated requests, return empty keywords and null filters.",
+    "Do not include markdown or explanations."
+  ].join(" ");
+
+  const content = await requestGemini(
+    ASSISTANT_MODEL,
+    apiKey,
+    message,
+    instructions
+  );
+
+  const parsed = JSON.parse(content);
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Gemini returned invalid search filters.");
+  }
+
+  return parsed;
+};
+
+const buildFallbackIntent = (message) => {
+  const lower = message.toLowerCase();
+
+  const category =
+    /\b(hotel|hotels|resort|resorts|inn)\b/.test(lower)
+      ? "Hotels"
+      : /\b(delivery|deliver|courier)\b/.test(lower)
+        ? "Delivery"
+        : /\b(ride|rides|taxi|transport)\b/.test(lower)
+          ? "Rides"
+          : /\b(food|restaurant|restaurants|eat|dine|filipino|pizza|burger|chicken|coffee)\b/.test(lower)
+            ? "Food"
+            : null;
+
+  const maxMatch = lower.match(
+    /(?:under|below|less than|maximum|max|budget of|within)\s*â‚±?\s*(\d+(?:,\d{3})*)/i
+  );
+
+  const minMatch = lower.match(
+    /(?:above|over|more than|at least)\s*â‚±?\s*(\d+(?:,\d{3})*)/i
+  );
+
+  const maxPrice = maxMatch
+    ? Number(maxMatch[1].replace(/,/g, ""))
+    : /\b(cheap|cheapest|affordable|budget-friendly|budget friendly)\b/.test(lower)
+      ? 200
+      : null;
+
+  const minPrice = minMatch
+    ? Number(minMatch[1].replace(/,/g, ""))
+    : null;
+
+  const ignored = new Set([
+    "find", "show", "me", "the", "a", "an", "for", "with",
+    "near", "nearby", "around", "cheap", "cheapest", "affordable",
+    "budget", "friendly", "under", "below", "less", "than",
+    "maximum", "max", "within", "above", "over", "more",
+    "at", "least", "â‚±", "php", "pesos", "restaurant",
+    "restaurants", "food", "place", "places", "please",
+    "i", "want", "looking", "lookingfor", "good"
+  ]);
+
+  const keywords = lower
+    .replace(/â‚±\s*[\d,]+|\b\d+(?:,\d{3})*\b/g, " ")
+    .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+    .split(/\s+/)
+    .filter((word) => word.length > 2 && !ignored.has(word))
+    .slice(0, 5);
+
+  return {
+    category,
+    keywords,
+    minPrice,
+    maxPrice,
+    sortBy: /\b(cheapest|lowest|low price)\b/.test(lower)
+      ? "price_asc"
+      : "relevance"
+  };
+};
+
+const searchWithAssistant = async (req, res) => {
+  try {
+    const message =
+      typeof req.body?.message === "string"
+        ? req.body.message.trim()
+        : "";
+
+    if (!message || message.length > 500) {
+      return res.status(400).json({
+        message: "Enter a request between 1 and 500 characters."
+      });
+    }
+
+    let intent;
+    let usedFallback = false;
+
+    try {
+      intent = await parseSearchIntent(message);
+    } catch (error) {
+      usedFallback = true;
+
+      console.warn("Gemini unavailable. Using database search:", {
+        status: error.status,
+        message: error.message
+      });
+
+      intent = buildFallbackIntent(message);
+    }
+
+    const allowedCategories = ["Food", "Hotels", "Delivery", "Rides"];
+
+    const category = allowedCategories.includes(intent.category)
+      ? intent.category
+      : null;
+
+    const keywords = Array.isArray(intent.keywords)
+      ? intent.keywords
+          .filter((word) => typeof word === "string")
+          .map((word) => word.trim().slice(0, 60))
+          .filter(Boolean)
+          .slice(0, 5)
+      : [];
+
+    const toPrice = (value) => {
+      if (value === null || value === undefined || value === "") return null;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? Math.max(0, parsed) : null;
+    };
+
+    const minPrice = toPrice(intent.minPrice);
+    const maxPrice = toPrice(intent.maxPrice);
+
+    const sortBy = [
+      "price_asc",
+      "price_desc",
+      "relevance"
+    ].includes(intent.sortBy)
+      ? intent.sortBy
+      : "relevance";
+
+    const wantsNearby =
+      /\b(near me|nearby|close to me|around me|nearest)\b/i.test(message);
+
+    const rawLocation = req.body?.location;
+    const longitude = Array.isArray(rawLocation) ? Number(rawLocation[0]) : NaN;
+    const latitude = Array.isArray(rawLocation) ? Number(rawLocation[1]) : NaN;
+
+    const hasLocation =
+      Number.isFinite(latitude) &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      Number.isFinite(longitude) &&
+      longitude >= -180 &&
+      longitude <= 180;
+
+    const applyNearby = wantsNearby && hasLocation;
+
+    const conditions = [];
+    const values = [];
+    let distanceExpression = null;
+
+    if (category) {
+      values.push(category);
+      conditions.push(`category = $${values.length}`);
+    }
+
+    if (minPrice !== null) {
+      values.push(minPrice);
+      conditions.push(`price IS NOT NULL AND price >= $${values.length}`);
+    }
+
+    if (maxPrice !== null) {
+      values.push(maxPrice);
+      conditions.push(`price IS NOT NULL AND price <= $${values.length}`);
+    }
+
+    if (keywords.length) {
+      const keywordConditions = keywords.map((keyword) => {
+        values.push(`%${keyword}%`);
+        const index = values.length;
+
+        return `(name ILIKE $${index} OR description ILIKE $${index} OR category ILIKE $${index})`;
+      });
+
+      conditions.push(`(${keywordConditions.join(" OR ")})`);
+    }
+
+    if (applyNearby) {
+      values.push(latitude);
+      const latitudeIndex = values.length;
+
+      values.push(longitude);
+      const longitudeIndex = values.length;
+
+      distanceExpression = `(
+        6371 * ACOS(LEAST(1, GREATEST(-1,
+          SIN(RADIANS($${latitudeIndex})) * SIN(RADIANS(latitude)) +
+          COS(RADIANS($${latitudeIndex})) * COS(RADIANS(latitude)) *
+          COS(RADIANS(longitude) - RADIANS($${longitudeIndex}))
+        )))
+      )`;
+
+      values.push(20);
+      conditions.push(`${distanceExpression} <= $${values.length}`);
+    }
+
+    let orderClause = '"createdAt" DESC';
+
+    if (applyNearby) {
+      orderClause =
+        sortBy === "price_asc"
+          ? `price ASC NULLS LAST, distance_km ASC`
+          : sortBy === "price_desc"
+            ? `price DESC NULLS LAST, distance_km ASC`
+            : "distance_km ASC, \"createdAt\" DESC";
+    } else if (sortBy === "price_asc") {
+      orderClause = "price ASC NULLS LAST";
+    } else if (sortBy === "price_desc") {
+      orderClause = "price DESC NULLS LAST";
+    }
+
+    const distanceColumn = distanceExpression
+      ? `, ${distanceExpression} AS distance_km`
+      : "";
+
+    const query = `
+      SELECT id, name, description, category, latitude, longitude, logo, price${distanceColumn}
+      FROM restaurants
+      ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""}
+      ORDER BY ${orderClause}
+      LIMIT 10
+    `;
+
+    const result = await pool.query(query, values);
+
+    const locationNotice =
+      wantsNearby && !hasLocation
+        ? " Turn on your device location to sort nearby places by distance."
+        : "";
+
+    return res.json({
+      message: result.rows.length
+        ? `${usedFallback ? "AI is temporarily unavailable, but " : ""}I found ${result.rows.length} place${result.rows.length === 1 ? "" : "s"} matching your request.${locationNotice}`
+        : `I couldn't find a close match in the places currently listed. Try a different description or budget.${locationNotice}`,
+      filters: {
+        category,
+        keywords,
+        minPrice,
+        maxPrice,
+        sortBy,
+        nearby: applyNearby
+      },
+      usedFallback,
+      results: result.rows
+    });
+
+  } catch (error) {
+    console.error("GoLocal AI search error:", error.message);
+
+    return res.status(error.status || 500).json({
+      message: error.message || "GoLocal search failed."
+    });
+  }
+};
+
+module.exports = { searchWithAssistant };
+
+
+
+========== backend/src/controllers/restaurantController.js ==========
+
+
+const { randomUUID } = require("node:crypto");
+const { pool } = require("../db");
+
+const getRestaurants = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT *
+       FROM restaurants
+       ORDER BY "createdAt" DESC`
+    );
+
+    res.json(result.rows);
+  } catch (error) {
+    console.error("Error fetching restaurants:", error);
+
+    res.status(500).json({
+      message: "Failed to fetch restaurants.",
+    });
+  }
+};
+
+const createRestaurant = async (req, res) => {
+  try {
+    const {
+      name,
+      description,
+      category,
+      latitude,
+      longitude,
+      logo,
+      price,
+    } = req.body;
+
+    const normalizedLatitude = Number(latitude);
+    const normalizedLongitude = Number(longitude);
+
+    if (
+      typeof name !== "string" || !name.trim() || name.trim().length > 160 ||
+      !Number.isFinite(normalizedLatitude) || normalizedLatitude < -90 || normalizedLatitude > 90 ||
+      !Number.isFinite(normalizedLongitude) || normalizedLongitude < -180 || normalizedLongitude > 180
+    ) {
+      return res.status(400).json({
+        message: "Enter a restaurant name and valid latitude and longitude.",
+      });
+    }
+
+    const normalizedPrice =
+      price === "" || price === undefined || price === null
+        ? null
+        : Number(price);
+
+    if (
+      normalizedPrice !== null &&
+      (!Number.isFinite(normalizedPrice) || normalizedPrice < 0)
+    ) {
+      return res.status(400).json({
+        message: "Starting price must be a valid non-negative number.",
+      });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO restaurants (
+        id,
+        name,
+        description,
+        category,
+        latitude,
+        longitude,
+        logo,
+        price
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *`,
+      [
+        randomUUID(),
+        name.trim(),
+        String(description || "").slice(0, 1000),
+        category || "Food",
+        normalizedLatitude,
+        normalizedLongitude,
+        logo || "",
+        normalizedPrice,
+      ]
+    );
+
+    res.status(201).json({
+      message: "Restaurant created successfully.",
+      restaurant: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Error creating restaurant:", error);
+
+    res.status(500).json({
+      message: "Failed to create restaurant.",
+    });
+  }
+};
+
+const updateRestaurant = async (req, res) => {
+  try {
+    const {
+      name,
+      description,
+      category,
+      latitude,
+      longitude,
+      logo,
+      price,
+    } = req.body;
+
+    const normalizedLatitude = Number(latitude);
+    const normalizedLongitude = Number(longitude);
+
+    if (
+      typeof name !== "string" || !name.trim() || name.trim().length > 160 ||
+      !Number.isFinite(normalizedLatitude) || normalizedLatitude < -90 || normalizedLatitude > 90 ||
+      !Number.isFinite(normalizedLongitude) || normalizedLongitude < -180 || normalizedLongitude > 180
+    ) {
+      return res.status(400).json({
+        message: "Enter a restaurant name and valid latitude and longitude.",
+      });
+    }
+
+    const normalizedPrice =
+      price === "" || price === undefined || price === null
+        ? null
+        : Number(price);
+
+    if (
+      normalizedPrice !== null &&
+      (!Number.isFinite(normalizedPrice) || normalizedPrice < 0)
+    ) {
+      return res.status(400).json({
+        message: "Starting price must be a valid non-negative number.",
+      });
+    }
+
+    const result = await pool.query(
+      `UPDATE restaurants
+       SET
+         name = $1,
+         description = $2,
+         category = $3,
+         latitude = $4,
+         longitude = $5,
+         logo = $6,
+         price = $7
+       WHERE id = $8
+       RETURNING *`,
+      [
+        name.trim(),
+        String(description || "").slice(0, 1000),
+        category || "Food",
+        normalizedLatitude,
+        normalizedLongitude,
+        logo || "",
+        normalizedPrice,
+        req.params.id,
+      ]
+    );
+
+    const restaurant = result.rows[0];
+
+    if (!restaurant) {
+      return res.status(404).json({
+        message: "Restaurant not found.",
+      });
+    }
+
+    res.json({
+      message: "Restaurant updated successfully.",
+      restaurant,
+    });
+  } catch (error) {
+    console.error("Error updating restaurant:", error);
+
+    res.status(500).json({
+      message: "Failed to update restaurant.",
+    });
+  }
+};
+
+const deleteRestaurant = async (req, res) => {
+  try {
+    const result = await pool.query(
+      "DELETE FROM restaurants WHERE id = $1 RETURNING id",
+      [req.params.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        message: "Restaurant not found.",
+      });
+    }
+
+    res.json({
+      message: "Restaurant deleted successfully.",
+    });
+  } catch (error) {
+    console.error("Error deleting restaurant:", error);
+
+    res.status(500).json({
+      message: "Failed to delete restaurant.",
+    });
+  }
+};
+
+module.exports = {
+  getRestaurants,
+  createRestaurant,
+  updateRestaurant,
+  deleteRestaurant,
+};
+
+
+========== backend/src/db/schema.sql ==========
+
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  phone TEXT NOT NULL DEFAULT '',
+  "profileImage" TEXT NOT NULL DEFAULT '',
+  "passwordHash" TEXT NOT NULL,
+  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS restaurants (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'Food',
+  latitude DOUBLE PRECISION NOT NULL,
+  longitude DOUBLE PRECISION NOT NULL,
+  logo TEXT NOT NULL DEFAULT '',
+  price NUMERIC(10, 2),
+  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  "userId" TEXT NOT NULL,
+  "restaurantId" TEXT NOT NULL,
+  "restaurantName" TEXT NOT NULL,
+  items JSONB NOT NULL,
+  total NUMERIC NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Placed'
+    CHECK (status IN ('Placed', 'Preparing', 'On the way', 'Delivered')),
+  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_userId
+ON orders ("userId");
+
+CREATE INDEX IF NOT EXISTS idx_orders_createdAt
+ON orders ("createdAt" DESC);
+
+CREATE INDEX IF NOT EXISTS idx_restaurants_createdAt
+ON restaurants ("createdAt" DESC);
+
+-- Safe upgrade for existing Neon databases.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS price NUMERIC(10, 2);
+
+
+
+========== backend/src/routes/restaurantRoutes.js ==========
+
+const express = require("express");
+
+const {
+  getRestaurants,
+  createRestaurant,
+  updateRestaurant,
+  deleteRestaurant,
+} = require("../controllers/restaurantController");
+
+const authenticateToken = require("../middleware/auth");
+
+const router = express.Router();
+
+router.get("/", getRestaurants);
+
+router.post("/", authenticateToken, createRestaurant);
+
+router.put("/:id", authenticateToken, updateRestaurant);
+
+router.delete("/:id", authenticateToken, deleteRestaurant);
+
+module.exports = router;
+
+
+========== backend\src\controllers\restaurantController.js ==========
+
+
+const { randomUUID } = require("node:crypto");
+const { pool } = require("../db");
+
+const getRestaurants = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT *
+       FROM restaurants
+       ORDER BY "createdAt" DESC`
+    );
+
+    res.json(result.rows);
+  } catch (error) {
+    console.error("Error fetching restaurants:", error);
+
+    res.status(500).json({
+      message: "Failed to fetch restaurants.",
+    });
+  }
+};
+
+const createRestaurant = async (req, res) => {
+  try {
+    const {
+      name,
+      description,
+      category,
+      latitude,
+      longitude,
+      logo,
+      price,
+    } = req.body;
+
+    const normalizedLatitude = Number(latitude);
+    const normalizedLongitude = Number(longitude);
+
+    if (
+      typeof name !== "string" || !name.trim() || name.trim().length > 160 ||
+      !Number.isFinite(normalizedLatitude) || normalizedLatitude < -90 || normalizedLatitude > 90 ||
+      !Number.isFinite(normalizedLongitude) || normalizedLongitude < -180 || normalizedLongitude > 180
+    ) {
+      return res.status(400).json({
+        message: "Enter a restaurant name and valid latitude and longitude.",
+      });
+    }
+
+    const normalizedPrice =
+      price === "" || price === undefined || price === null
+        ? null
+        : Number(price);
+
+    if (
+      normalizedPrice !== null &&
+      (!Number.isFinite(normalizedPrice) || normalizedPrice < 0)
+    ) {
+      return res.status(400).json({
+        message: "Starting price must be a valid non-negative number.",
+      });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO restaurants (
+        id,
+        name,
+        description,
+        category,
+        latitude,
+        longitude,
+        logo,
+        price
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *`,
+      [
+        randomUUID(),
+        name.trim(),
+        String(description || "").slice(0, 1000),
+        category || "Food",
+        normalizedLatitude,
+        normalizedLongitude,
+        logo || "",
+        normalizedPrice,
+      ]
+    );
+
+    res.status(201).json({
+      message: "Restaurant created successfully.",
+      restaurant: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Error creating restaurant:", error);
+
+    res.status(500).json({
+      message: "Failed to create restaurant.",
+    });
+  }
+};
+
+const updateRestaurant = async (req, res) => {
+  try {
+    const {
+      name,
+      description,
+      category,
+      latitude,
+      longitude,
+      logo,
+      price,
+    } = req.body;
+
+    const normalizedLatitude = Number(latitude);
+    const normalizedLongitude = Number(longitude);
+
+    if (
+      typeof name !== "string" || !name.trim() || name.trim().length > 160 ||
+      !Number.isFinite(normalizedLatitude) || normalizedLatitude < -90 || normalizedLatitude > 90 ||
+      !Number.isFinite(normalizedLongitude) || normalizedLongitude < -180 || normalizedLongitude > 180
+    ) {
+      return res.status(400).json({
+        message: "Enter a restaurant name and valid latitude and longitude.",
+      });
+    }
+
+    const normalizedPrice =
+      price === "" || price === undefined || price === null
+        ? null
+        : Number(price);
+
+    if (
+      normalizedPrice !== null &&
+      (!Number.isFinite(normalizedPrice) || normalizedPrice < 0)
+    ) {
+      return res.status(400).json({
+        message: "Starting price must be a valid non-negative number.",
+      });
+    }
+
+    const result = await pool.query(
+      `UPDATE restaurants
+       SET
+         name = $1,
+         description = $2,
+         category = $3,
+         latitude = $4,
+         longitude = $5,
+         logo = $6,
+         price = $7
+       WHERE id = $8
+       RETURNING *`,
+      [
+        name.trim(),
+        String(description || "").slice(0, 1000),
+        category || "Food",
+        normalizedLatitude,
+        normalizedLongitude,
+        logo || "",
+        normalizedPrice,
+        req.params.id,
+      ]
+    );
+
+    const restaurant = result.rows[0];
+
+    if (!restaurant) {
+      return res.status(404).json({
+        message: "Restaurant not found.",
+      });
+    }
+
+    res.json({
+      message: "Restaurant updated successfully.",
+      restaurant,
+    });
+  } catch (error) {
+    console.error("Error updating restaurant:", error);
+
+    res.status(500).json({
+      message: "Failed to update restaurant.",
+    });
+  }
+};
+
+const deleteRestaurant = async (req, res) => {
+  try {
+    const result = await pool.query(
+      "DELETE FROM restaurants WHERE id = $1 RETURNING id",
+      [req.params.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        message: "Restaurant not found.",
+      });
+    }
+
+    res.json({
+      message: "Restaurant deleted successfully.",
+    });
+  } catch (error) {
+    console.error("Error deleting restaurant:", error);
+
+    res.status(500).json({
+      message: "Failed to delete restaurant.",
+    });
+  }
+};
+
+module.exports = {
+  getRestaurants,
+  createRestaurant,
+  updateRestaurant,
+  deleteRestaurant,
+};
+
+
+========== backend\src\routes\restaurantRoutes.js ==========
+
+const express = require("express");
+
+const {
+  getRestaurants,
+  createRestaurant,
+  updateRestaurant,
+  deleteRestaurant,
+} = require("../controllers/restaurantController");
+
+const authenticateToken = require("../middleware/auth");
+
+const router = express.Router();
+
+router.get("/", getRestaurants);
+
+router.post("/", authenticateToken, createRestaurant);
+
+router.put("/:id", authenticateToken, updateRestaurant);
+
+router.delete("/:id", authenticateToken, deleteRestaurant);
+
+module.exports = router;
+
+
+========== frontend/src/App.jsx ==========
+
+import {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+
+import Header from "./components/layout/Header";
+import BottomNav from "./components/layout/BottomNav";
+
+import SearchBar from "./components/search/SearchBar";
+import AIAssistant from "./components/search/AIAssistant";
+import CategoryBar from "./components/categories/CategoryBar";
+
+import MapView from "./components/map/MapView";
+
+import PlaceCard from "./components/places/PlaceCard";
+import OrderPanel from "./components/orders/OrderPanel";
+import Orders from "./components/orders/Orders";
+
+import Profile from "./components/profile/Profile";
+import Saved from "./components/profile/Saved";
+import AdminRestaurants from "./components/admin/AdminRestaurants";
+
+import Login from "./pages/Login";
+import Register from "./pages/Register";
+
+import {
+  CheckCircle,
+  X,
+} from "lucide-react";
+import { API_BASE_URL as API_URL } from "./lib/api";
+
+const readStoredJSON = (key, fallback) => {
+  try {
+    const stored = localStorage.getItem(key);
+    return stored ? JSON.parse(stored) : fallback;
+  } catch (error) {
+    console.warn(`Could not read ${key} from local storage.`, error);
+    localStorage.removeItem(key);
+    return fallback;
+  }
+};
+
+function App() {
+  const [user, setUser] = useState(() => {
+    const storedUser = readStoredJSON("golocal-user", null);
+    return storedUser && typeof storedUser === "object" ? storedUser : null;
+  });
+
+  const [showRegister, setShowRegister] =
+    useState(false);
+
+  const [category, setCategory] =
+    useState("Food");
+
+  const [search, setSearch] =
+    useState("");
+
+  const [tab, setTab] = useState(() => {
+    const savedTab =
+      localStorage.getItem(
+        "golocal-active-tab"
+      );
+
+    const validTabs = [
+      "explore",
+      "orders",
+      "saved",
+      "profile",
+      "admin",
+    ];
+
+    return validTabs.includes(savedTab)
+      ? savedTab
+      : "explore";
+  });
+
+  const [selectedPlace, setSelectedPlace] =
+    useState(null);
+
+  const [position, setPosition] =
+    useState(null);
+
+  const [cardPosition, setCardPosition] =
+    useState(null);
+
+  const [orderPlace, setOrderPlace] =
+    useState(null);
+
+  const [restaurants, setRestaurants] =
+    useState([]);
+
+  const [saved, setSaved] = useState(() => {
+    const storedPlaces = readStoredJSON("golocal-saved", []);
+    return Array.isArray(storedPlaces) ? storedPlaces : [];
+  });
+
+  const [orders, setOrders] =
+    useState([]);
+
+  const [notifications, setNotifications] =
+    useState([]);
+
+  const [deliveryPopup, setDeliveryPopup] =
+    useState(null);
+
+  const [popupVisible, setPopupVisible] =
+    useState(false);
+
+  const [resetMap, setResetMap] =
+    useState(0);
+
+  const [darkMode, setDarkMode] =
+    useState(() => {
+      return (
+        localStorage.getItem(
+          "golocal-dark-mode"
+        ) === "true"
+      );
+    });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle(
+      "dark",
+      darkMode
+    );
+
+    localStorage.setItem(
+      "golocal-dark-mode",
+      darkMode ? "true" : "false"
+    );
+  }, [darkMode]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "golocal-active-tab",
+      tab
+    );
+  }, [tab]);
+
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+
+    const fetchRestaurants = async () => {
+      try {
+        const response = await fetch(
+          `${API_URL}/api/restaurants`
+        );
+
+        if (!response.ok) {
+          throw new Error(
+            "Failed to fetch restaurants."
+          );
+        }
+
+        const data = await response.json();
+        const restaurantList = Array.isArray(data) ? data : [];
+
+        setRestaurants(
+          (currentRestaurants) => {
+            const currentData =
+              JSON.stringify(
+                currentRestaurants
+              );
+
+            const newData =
+              JSON.stringify(restaurantList);
+
+            if (currentData === newData) {
+              return currentRestaurants;
+            }
+
+            return restaurantList;
+          }
+        );
+      } catch (error) {
+        console.error(
+          "Error fetching restaurants:",
+          error
+        );
+      }
+    };
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchRestaurants();
+      }
+    };
+
+    fetchRestaurants();
+    const interval = setInterval(refreshWhenVisible, 15000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [user]);
+
+  const fetchMyOrders = useCallback(
+    async () => {
+      if (!user) {
+        setOrders([]);
+        return [];
+      }
+
+      try {
+        const token =
+          localStorage.getItem(
+            "golocal-token"
+          );
+
+        if (!token) {
+          setOrders([]);
+          return [];
+        }
+
+        const response = await fetch(
+          `${API_URL}/api/orders/my`,
+          {
+            method: "GET",
+            headers: {
+              Authorization:
+                `Bearer ${token}`,
+            },
+          }
+        );
+
+        const data = await response.json();
+
+        if (response.status === 401 || response.status === 403) {
+          localStorage.removeItem("golocal-token");
+          localStorage.removeItem("golocal-user");
+          setUser(null);
+          setOrders([]);
+          return [];
+        }
+
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to fetch orders.");
+        }
+
+        const normalizedOrders =
+          (Array.isArray(data) ? data : [])
+            .map((order) =>
+              normalizeOrder(
+                order,
+                restaurants
+              )
+            )
+            .filter(Boolean);
+
+        setOrders(normalizedOrders);
+
+        return normalizedOrders;
+      } catch (error) {
+        console.error(
+          "Error fetching orders:",
+          error
+        );
+
+        return [];
+      }
+    },
+    [user, restaurants]
+  );
+
+  useEffect(() => {
+    if (!user) {
+      setOrders([]);
+      return;
+    }
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchMyOrders();
+      }
+    };
+
+    fetchMyOrders();
+    const interval = setInterval(refreshWhenVisible, 15000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [user, fetchMyOrders]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "golocal-saved",
+      JSON.stringify(saved)
+    );
+  }, [saved]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "golocal-orders",
+      JSON.stringify(orders)
+    );
+  }, [orders]);
+
+  const handleLogin = (loggedInUser) => {
+    setUser(loggedInUser);
+    setShowRegister(false);
+    setTab("explore");
+
+    localStorage.setItem(
+      "golocal-active-tab",
+      "explore"
+    );
+  };
+
+  const handleRegister = (
+    registeredUser
+  ) => {
+    setUser(registeredUser);
+    setShowRegister(false);
+    setTab("explore");
+
+    localStorage.setItem(
+      "golocal-active-tab",
+      "explore"
+    );
+  };
+
+  const handleUserUpdate = (
+    updatedUser
+  ) => {
+    setUser(updatedUser);
+
+    localStorage.setItem(
+      "golocal-user",
+      JSON.stringify(updatedUser)
+    );
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem(
+      "golocal-token"
+    );
+
+    localStorage.removeItem(
+      "golocal-user"
+    );
+
+    localStorage.setItem(
+      "golocal-active-tab",
+      "explore"
+    );
+
+    setUser(null);
+    setOrders([]);
+    setShowRegister(false);
+    setSelectedPlace(null);
+    setCardPosition(null);
+    setOrderPlace(null);
+    setTab("explore");
+  };
+
+  useEffect(() => {
+    if (!user) return undefined;
+
+    const token = localStorage.getItem("golocal-token");
+    if (!token) {
+      localStorage.removeItem("golocal-user");
+      setUser(null);
+      setOrders([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    fetch(`${API_URL}/api/users/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((response) => {
+        if ((response.status === 401 || response.status === 403) && !cancelled) {
+          localStorage.removeItem("golocal-token");
+          localStorage.removeItem("golocal-user");
+          setUser(null);
+          setOrders([]);
+          setTab("explore");
+          return null;
+        }
+        if (!response.ok) {
+          throw new Error("Could not verify the current session.");
+        }
+        return response.json();
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          console.warn("Session verification could not complete:", error.message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const addNotification = (message) => {
+    const notification = {
+      id: Date.now(),
+      message,
+    };
+
+    setNotifications((current) => [
+      notification,
+      ...current,
+    ]);
+  };
+
+  const closeDeliveryPopup = () => {
+    setPopupVisible(false);
+
+    setTimeout(() => {
+      setDeliveryPopup(null);
+    }, 200);
+  };
+
+  const showDeliveryPopup = (place) => {
+    setDeliveryPopup(place);
+    setPopupVisible(true);
+  };
+
+  const toggleDarkMode = () => {
+    setDarkMode((current) => !current);
+  };
+
+  const toggleSaved = (place) => {
+    setSaved((currentSaved) => {
+      const exists = currentSaved.some(
+        (item) => item.id === place.id
+      );
+
+      if (exists) {
+        return currentSaved.filter(
+          (item) => item.id !== place.id
+        );
+      }
+
+      return [
+        ...currentSaved,
+        place,
+      ];
+    });
+  };
+
+  const handlePlaceSelect = useCallback(
+    (place) => {
+      if (!place) {
+        return;
+      }
+
+      const latitude = Number(
+        place.latitude ??
+          place.lat
+      );
+
+      const longitude = Number(
+        place.longitude ??
+          place.lng
+      );
+
+      const hasCoordinates =
+        Number.isFinite(latitude) &&
+        Number.isFinite(longitude);
+
+      const normalizedPlace = {
+        ...place,
+        coordinates:
+          place.coordinates ||
+          (hasCoordinates
+            ? [
+                longitude,
+                latitude,
+              ]
+            : undefined),
+        category:
+          place.category || "Food",
+      };
+
+      setSelectedPlace(
+        normalizedPlace
+      );
+
+      if (normalizedPlace.category) {
+        setCategory(
+          normalizedPlace.category
+        );
+      }
+
+      setTab("explore");
+    },
+    []
+  );
+
+  const handleCardPositionChange =
+    useCallback((nextPosition) => {
+      setCardPosition(nextPosition);
+    }, []);
+
+  const handleClosePlaceCard = () => {
+    setSelectedPlace(null);
+    setCardPosition(null);
+
+    setResetMap((current) =>
+      current + 1
+    );
+  };
+
+  const handleOrder = (place) => {
+    setOrderPlace(place);
+  };
+
+  const createOrder = async (
+    place,
+    quantity = 1
+  ) => {
+    try {
+      const token =
+        localStorage.getItem(
+          "golocal-token"
+        );
+
+      if (!token) {
+        throw new Error(
+          "You are not logged in."
+        );
+      }
+
+      const price =
+        Number(place.price) || 99;
+
+      const deliveryFee = 49;
+
+      const subtotal =
+        price * quantity;
+
+      const total =
+        subtotal + deliveryFee;
+
+      const itemName =
+        place.item ||
+        "Food order";
+
+      const items = [
+        {
+          name: itemName,
+          quantity,
+          price,
+        },
+      ];
+
+      const response = await fetch(
+        `${API_URL}/api/orders`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type":
+              "application/json",
+            Authorization:
+              `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            restaurantId:
+              place.id,
+            restaurantName:
+              place.name,
+            items,
+            total,
+          }),
+        }
+      );
+
+      const data =
+        await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message ||
+            "Failed to create order."
+        );
+      }
+
+      setOrderPlace(null);
+
+      await fetchMyOrders();
+
+      setTab("orders");
+
+      addNotification(
+        `Order placed at ${place.name}.`
+      );
+
+      return data.order;
+    } catch (error) {
+      console.error(
+        "Error creating order:",
+        error
+      );
+
+      addNotification(
+        error.message ||
+          "Failed to place order."
+      );
+
+      return null;
+    }
+  };
+
+  const removeOrder = async (
+    orderId
+  ) => {
+    try {
+      const token =
+        localStorage.getItem(
+          "golocal-token"
+        );
+
+      if (!token) {
+        throw new Error(
+          "You are not logged in."
+        );
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/orders/${orderId}`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization:
+              `Bearer ${token}`,
+          },
+        }
+      );
+
+      const data =
+        await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message ||
+            "Failed to remove order."
+        );
+      }
+
+      setOrders((currentOrders) =>
+        currentOrders.filter(
+          (order) =>
+            order.id !== orderId
+        )
+      );
+    } catch (error) {
+      console.error(
+        "Error removing order:",
+        error
+      );
+
+      addNotification(
+        error.message ||
+          "Failed to remove order."
+      );
+    }
+  };
+
+  const searchResults = restaurants
+    .filter((restaurant) => {
+      if (!search.trim()) {
+        return true;
+      }
+
+      const query = search.trim().toLowerCase();
+      return [restaurant.name, restaurant.description, restaurant.category]
+        .some((value) => String(value || "").toLowerCase().includes(query));
+    })
+    .slice(0, 10);
+
+  if (!user) {
+    if (showRegister) {
+      return (
+        <Register
+          onRegister={handleRegister}
+          onBackToLogin={() =>
+            setShowRegister(false)
+          }
+        />
+      );
+    }
+
+    return (
+      <Login
+        onLogin={handleLogin}
+        onRegister={() =>
+          setShowRegister(true)
+        }
+      />
+    );
+  }
+
+  return (
+    <div className="relative min-h-screen w-full overflow-hidden bg-gray-50 dark:bg-gray-950">
+      <div
+        className={
+          tab === "explore"
+            ? "absolute inset-0"
+            : "pointer-events-none absolute inset-0 opacity-0"
+        }
+      >
+        <MapView
+          category={category}
+          selectedPlace={
+            selectedPlace
+          }
+          onPlaceSelect={
+            handlePlaceSelect
+          }
+          position={position}
+          setPosition={setPosition}
+          cardPosition={
+            cardPosition
+          }
+          onCardPositionChange={
+            handleCardPositionChange
+          }
+          resetMap={resetMap}
+          restaurants={
+            restaurants
+          }
+          darkMode={darkMode}
+          isVisible={
+            tab === "explore"
+          }
+        />
+
+        <div className="absolute left-0 right-0 top-0 z-40">
+          <Header
+            notifications={
+              notifications
+            }
+            onNotifications={() =>
+              setNotifications([])
+            }
+            onProfile={() =>
+              setTab("profile")
+            }
+            darkMode={darkMode}
+            onToggleDarkMode={
+              toggleDarkMode
+            }
+          />
+
+          <SearchBar
+            search={search}
+            setSearch={setSearch}
+            results={
+              searchResults
+            }
+            onSelectPlace={
+              handlePlaceSelect
+            }
+          />
+
+          <CategoryBar
+            category={category}
+            setCategory={setCategory}
+          />
+
+          <AIAssistant
+            onSelectPlace={handlePlaceSelect}
+            position={position}
+          />
+        </div>
+
+        {selectedPlace &&
+          cardPosition && (
+            <PlaceCard
+              place={selectedPlace}
+              position={cardPosition}
+              isSaved={saved.some(
+                (item) =>
+                  item.id ===
+                  selectedPlace.id
+              )}
+              onSave={() =>
+                toggleSaved(
+                  selectedPlace
+                )
+              }
+              onOrder={() =>
+                handleOrder(
+                  selectedPlace
+                )
+              }
+              onClose={
+                handleClosePlaceCard
+              }
+            />
+          )}
+      </div>
+
+      {orderPlace && (
+        <OrderPanel
+          place={orderPlace}
+          onClose={() =>
+            setOrderPlace(null)
+          }
+          onOrder={createOrder}
+        />
+      )}
+
+      {tab === "orders" && (
+        <Orders
+          orders={orders}
+          onRemove={removeOrder}
+        />
+      )}
+
+      {tab === "saved" && (
+        <Saved
+          places={saved}
+          onRemove={(place) =>
+            toggleSaved(place)
+          }
+          onSelect={
+            handlePlaceSelect
+          }
+          onExplore={() =>
+            setTab("explore")
+          }
+        />
+      )}
+
+      {tab === "profile" && (
+        <Profile
+          user={user}
+          savedCount={saved.length}
+          orderCount={orders.length}
+          onSaved={() =>
+            setTab("saved")
+          }
+          onOrders={() =>
+            setTab("orders")
+          }
+          onAdmin={() =>
+            setTab("admin")
+          }
+          onLogout={handleLogout}
+          onUserUpdate={
+            handleUserUpdate
+          }
+        />
+      )}
+
+      {tab === "admin" && (
+        <AdminRestaurants
+          restaurants={
+            restaurants
+          }
+          onBack={() =>
+            setTab("profile")
+          }
+        />
+      )}
+
+      {tab !== "admin" && (
+        <BottomNav
+          activeTab={tab}
+          setActiveTab={setTab}
+        />
+      )}
+
+      {deliveryPopup && (
+        <div
+          className={`fixed inset-0 z-[100] flex items-end justify-center bg-black/40 px-4 pb-6 transition-opacity duration-200 ${
+            popupVisible
+              ? "opacity-100"
+              : "pointer-events-none opacity-0"
+          }`}
+          onClick={
+            closeDeliveryPopup
+          }
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl dark:bg-gray-900"
+            onClick={(event) =>
+              event.stopPropagation()
+            }
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-green-100 text-green-600 dark:bg-green-950/40 dark:text-green-400">
+                  <CheckCircle
+                    size={21}
+                  />
+                </div>
+
+                <div>
+                  <p className="text-sm font-bold text-gray-900 dark:text-white">
+                    Delivery
+                  </p>
+
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {deliveryPopup.name}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={
+                  closeDeliveryPopup
+                }
+                className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="mt-4 text-sm text-gray-600 dark:text-gray-300">
+              Your delivery request has been received.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function normalizeOrder(
+  order,
+  restaurants = []
+) {
+  if (!order) {
+    return null;
+  }
+
+  let items = [];
+
+  try {
+    if (Array.isArray(order.items)) {
+      items = order.items;
+    } else if (
+      typeof order.items === "string"
+    ) {
+      items =
+        JSON.parse(order.items);
+    }
+  } catch (error) {
+    console.error(
+      "Failed to parse order items:",
+      error
+    );
+
+    items = [];
+  }
+
+  const firstItem =
+    items[0] || {};
+
+  const restaurant =
+    restaurants.find(
+      (item) =>
+        String(item.id) ===
+        String(
+          order.restaurantId
+        )
+    );
+
+  const quantity =
+    Number(
+      firstItem.quantity
+    ) || 1;
+
+  const unitPrice =
+    Number(
+      firstItem.price
+    ) || 99;
+
+  const deliveryFee = 49;
+
+  const subtotal =
+    unitPrice * quantity;
+
+  const backendTotal =
+    Number(order.total);
+
+  return {
+    id: order.id,
+
+    placeId:
+      order.restaurantId,
+
+    name:
+      order.restaurantName ||
+      restaurant?.name ||
+      "Restaurant",
+
+    category:
+      restaurant?.category ||
+      "Food",
+
+    logo:
+      restaurant?.logo ||
+      "",
+
+    item:
+      firstItem.name ||
+      "Food order",
+
+    quantity,
+
+    unitPrice,
+
+    subtotal,
+
+    deliveryFee,
+
+    total:
+      Number.isFinite(
+        backendTotal
+      )
+        ? backendTotal
+        : subtotal +
+          deliveryFee,
+
+    status:
+      order.status ||
+      "Placed",
+
+    createdAt:
+      order.createdAt,
+
+    address:
+      order.address ||
+      "",
+
+    restaurantId:
+      order.restaurantId,
+  };
+}
+
+export default App;
+
+
+========== frontend\src\components\admin\AdminRestaurants.jsx ==========
+
+
+import { useEffect, useState } from "react";
+
+import {
+  ArrowLeft,
+  Plus,
+  Trash2,
+  Store,
+  Pencil,
+  X,
+} from "lucide-react";
+
+import { API_BASE_URL } from "../../lib/api";
+
+function AdminRestaurants({ onBack }) {
+  const [restaurants, setRestaurants] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const [form, setForm] = useState({
+    name: "",
+    description: "",
+    category: "Food",
+    latitude: "",
+    longitude: "",
+    logo: "",
+    price: "",
+  });
+
+  const [adding, setAdding] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+  const [editingId, setEditingId] = useState(null);
+  const [editing, setEditing] = useState(false);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem("golocal-token");
+
+    if (!token) {
+      throw new Error(
+        "Your session has expired. Please log in again."
+      );
+    }
+
+    return {
+      Authorization: `Bearer ${token}`,
+    };
+  };
+
+  const fetchRestaurants = async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const response = await fetch(
+        `${API_BASE_URL}/api/restaurants`
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch restaurants.");
+      }
+
+      const data = await response.json();
+      setRestaurants(data);
+    } catch (err) {
+      console.error(err);
+      setError("Could not connect to the GoLocal backend.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchRestaurants();
+  }, []);
+
+  const handleChange = (event) => {
+    const { name, value } = event.target;
+
+    setForm((current) => ({
+      ...current,
+      [name]: value,
+    }));
+  };
+
+  const resetForm = () => {
+    setForm({
+      name: "",
+      description: "",
+      category: "Food",
+      latitude: "",
+      longitude: "",
+      logo: "",
+      price: "",
+    });
+
+    setEditingId(null);
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+
+    if (
+      !form.name.trim() ||
+      form.latitude === "" ||
+      form.longitude === ""
+    ) {
+      setError(
+        "Name, latitude, and longitude are required."
+      );
+      return;
+    }
+
+    try {
+      setError("");
+
+      const isEditing = editingId !== null;
+
+      if (isEditing) {
+        setEditing(true);
+      } else {
+        setAdding(true);
+      }
+
+      const response = await fetch(
+        isEditing
+          ? `${API_BASE_URL}/api/restaurants/${encodeURIComponent(editingId)}`
+          : `${API_BASE_URL}/api/restaurants`,
+        {
+          method: isEditing ? "PUT" : "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeaders(),
+          },
+          body: JSON.stringify({
+            name: form.name.trim(),
+            description: form.description.trim(),
+            category: form.category,
+            latitude: Number(form.latitude),
+            longitude: Number(form.longitude),
+            logo: form.logo.trim(),
+            price: form.price,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message ||
+            (isEditing
+              ? "Failed to update restaurant."
+              : "Failed to create restaurant.")
+        );
+      }
+
+      if (isEditing) {
+        setRestaurants((current) =>
+          current.map((restaurant) =>
+            restaurant.id === editingId
+              ? data.restaurant
+              : restaurant
+          )
+        );
+      } else {
+        setRestaurants((current) => [
+          data.restaurant,
+          ...current,
+        ]);
+      }
+
+      resetForm();
+    } catch (err) {
+      console.error(err);
+      setError(
+        err.message ||
+          (editingId !== null
+            ? "Failed to update restaurant."
+            : "Failed to add restaurant.")
+      );
+    } finally {
+      setAdding(false);
+      setEditing(false);
+    }
+  };
+
+  const handleEdit = (restaurant) => {
+    setError("");
+    setEditingId(restaurant.id);
+
+    setForm({
+      name: restaurant.name || "",
+      description: restaurant.description || "",
+      category: restaurant.category || "Food",
+      latitude:
+        restaurant.latitude !== undefined
+          ? String(restaurant.latitude)
+          : "",
+      longitude:
+        restaurant.longitude !== undefined
+          ? String(restaurant.longitude)
+          : "",
+      logo: restaurant.logo || "",
+      price:
+        restaurant.price !== null && restaurant.price !== undefined
+          ? String(restaurant.price)
+          : "",
+    });
+
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
+  };
+
+  const handleCancelEdit = () => {
+    resetForm();
+    setError("");
+  };
+
+  const handleDelete = async (restaurant) => {
+    const confirmed = window.confirm(
+      `Delete "${restaurant.name}"?`
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setDeletingId(restaurant.id);
+      setError("");
+
+      const response = await fetch(
+        `${API_BASE_URL}/api/restaurants/${encodeURIComponent(restaurant.id)}`,
+        {
+          method: "DELETE",
+          headers: {
+            ...getAuthHeaders(),
+          },
+        }
+      );
+
+      const contentType =
+        response.headers.get("content-type") || "";
+
+      let data = {};
+
+      if (contentType.includes("application/json")) {
+        data = await response.json();
+      } else {
+        const responseText = await response.text();
+
+        if (responseText) {
+          console.error(
+            "Non-JSON delete response:",
+            responseText
+          );
+        }
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          data.message ||
+            `Delete request failed with status ${response.status}.`
+        );
+      }
+
+      setRestaurants((current) =>
+        current.filter(
+          (item) => item.id !== restaurant.id
+        )
+      );
+
+      if (editingId === restaurant.id) {
+        resetForm();
+      }
+    } catch (err) {
+      console.error(err);
+      setError(err.message || "Failed to delete restaurant.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const isEditing = editingId !== null;
+
+  return (
+    <div className="min-h-screen overflow-y-auto bg-gray-50 pb-8 dark:bg-gray-950">
+      <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6">
+        <button
+          type="button"
+          onClick={onBack}
+          className="mb-5 flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-200 dark:text-gray-200 dark:hover:bg-gray-800"
+        >
+          <ArrowLeft size={18} />
+          Back
+        </button>
+
+        <div className="mb-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-100 text-green-600 dark:bg-green-950/50 dark:text-green-400">
+              <Store size={23} />
+            </div>
+
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+                Manage Restaurants
+              </h1>
+
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Add and manage restaurants in GoLocal
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+            {error}
+          </div>
+        )}
+
+        <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
+          <form
+            onSubmit={handleSubmit}
+            className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900"
+          >
+            <div className="mb-5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                {isEditing ? (
+                  <Pencil size={20} />
+                ) : (
+                  <Plus size={20} />
+                )}
+
+                <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                  {isEditing ? "Edit Restaurant" : "Add Restaurant"}
+                </h2>
+              </div>
+
+              {isEditing && (
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  title="Cancel editing"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Name
+                </label>
+                <input
+                  type="text"
+                  name="name"
+                  value={form.name}
+                  onChange={handleChange}
+                  placeholder="Restaurant name"
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Description
+                </label>
+                <textarea
+                  name="description"
+                  value={form.description}
+                  onChange={handleChange}
+                  placeholder="Short description"
+                  rows={3}
+                  className="w-full resize-none rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Category
+                </label>
+                <select
+                  name="category"
+                  value={form.category}
+                  onChange={handleChange}
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                >
+                  <option value="Food">Food</option>
+                  <option value="Hotels">Hotels</option>
+                  <option value="Delivery">Delivery</option>
+                  <option value="Rides">Rides</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                    Latitude
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    name="latitude"
+                    value={form.latitude}
+                    onChange={handleChange}
+                    placeholder="10.3157"
+                    className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                    Longitude
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    name="longitude"
+                    value={form.longitude}
+                    onChange={handleChange}
+                    placeholder="123.8854"
+                    className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Starting Price (â‚±)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  name="price"
+                  value={form.price}
+                  onChange={handleChange}
+                  placeholder="e.g. 120"
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Optional estimate for filtering. This is not a menu-item price.
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Logo URL
+                </label>
+                <input
+                  type="text"
+                  name="logo"
+                  value={form.logo}
+                  onChange={handleChange}
+                  placeholder="https://..."
+                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm outline-none focus:border-green-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                />
+              </div>
+
+              <div className="flex gap-2">
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-gray-200 px-4 py-3 text-sm font-bold text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+                  >
+                    Cancel
+                  </button>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={adding || editing}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-green-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isEditing ? (
+                    <Pencil size={18} />
+                  ) : (
+                    <Plus size={18} />
+                  )}
+
+                  {editing
+                    ? "Saving..."
+                    : adding
+                    ? "Adding..."
+                    : isEditing
+                    ? "Save Changes"
+                    : "Add Restaurant"}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900">
+            <div className="mb-5 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                  Restaurants
+                </h2>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {restaurants.length} stored
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={fetchRestaurants}
+                className="rounded-xl border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+              >
+                Refresh
+              </button>
+            </div>
+
+            {loading ? (
+              <div className="py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+                Loading restaurants...
+              </div>
+            ) : restaurants.length === 0 ? (
+              <div className="rounded-xl bg-gray-50 px-4 py-10 text-center dark:bg-gray-800/50">
+                <Store
+                  size={30}
+                  className="mx-auto mb-3 text-gray-400"
+                />
+                <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  No restaurants yet
+                </p>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Add your first restaurant using the form.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {restaurants.map((restaurant) => (
+                  <div
+                    key={restaurant.id}
+                    className="flex items-center gap-3 rounded-xl border border-gray-100 p-3 dark:border-gray-800"
+                  >
+                    {restaurant.logo ? (
+                      <img
+                        src={restaurant.logo}
+                        alt=""
+                        className="h-12 w-12 shrink-0 rounded-xl object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-400 dark:bg-gray-800">
+                        <Store size={20} />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-gray-900 dark:text-white">
+                        {restaurant.name}
+                      </p>
+                      <p className="truncate text-xs text-gray-500 dark:text-gray-400">
+                        {restaurant.category}
+                        {restaurant.price !== null && restaurant.price !== undefined
+                          ? ` Â· From â‚±${Number(restaurant.price).toLocaleString()}`
+                          : " Â· No starting price"}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-gray-400">
+                        {restaurant.latitude}, {restaurant.longitude}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleEdit(restaurant)}
+                      disabled={deletingId === restaurant.id}
+                      title="Edit restaurant"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 active:scale-90 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                    >
+                      <Pencil size={17} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(restaurant)}
+                      disabled={deletingId === restaurant.id}
+                      title="Delete restaurant"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition hover:bg-red-50 hover:text-red-600 active:scale-90 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-red-950/30"
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default AdminRestaurants;
+
