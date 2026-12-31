@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT NOT NULL DEFAULT '',
   "profileImage" TEXT NOT NULL DEFAULT '',
   "passwordHash" TEXT NOT NULL,
+  "isAdmin" BOOLEAN NOT NULL DEFAULT FALSE,
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -44,3 +45,4 @@ ON restaurants ("createdAt" DESC);
 
 -- Safe upgrade for existing Neon databases.
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS price NUMERIC(10, 2);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS "isAdmin" BOOLEAN NOT NULL DEFAULT FALSE;

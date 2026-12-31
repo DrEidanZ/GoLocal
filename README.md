@@ -28,6 +28,16 @@ Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/app/ap
 
 GoLocal AI converts a natural-language request into search filters, then retrieves matching records from the GoLocal database. It does not create restaurant listings or invent menu items and prices. The AI endpoint requires a valid signed-in GoLocal account. If a request asks for nearby places, the app uses the map's current device location when location permission has been granted; otherwise it explains that location is needed for distance sorting.
 
+## Admin access
+
+Only admin accounts can see the Admin Panel or add, edit, and delete restaurants. New accounts are never admins. The backend adds the `isAdmin` column when it starts; after that, run this in the Neon SQL editor to make an account an admin:
+
+```sql
+UPDATE users SET "isAdmin" = TRUE WHERE email = 'you@example.com';
+```
+
+Reload the app afterwards to see the Admin Panel.
+
 ## Restaurant starting prices
 
 The backend adds the nullable `price` column to an existing Neon `restaurants` table when it starts. In the admin page, enter an optional **Starting Price** for each restaurant. This is a restaurant-level estimate used for budget filtering, not an exact menu-item price. Restaurants without a saved starting price will not appear in AI results when a budget filter is applied.

@@ -502,6 +502,8 @@ function Profile({
             />
           </button>
 
+          {user?.isAdmin === true && (
+          <>
           <div className="mx-4 border-t border-gray-100 dark:border-gray-800" />
 
           <button
@@ -527,6 +529,8 @@ function Profile({
               className="text-gray-300 dark:text-gray-600"
             />
           </button>
+          </>
+          )}
         </div>
       </div>
 

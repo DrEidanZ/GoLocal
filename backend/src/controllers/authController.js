@@ -14,6 +14,7 @@ const sanitizeUser = (user) => ({
   email: user.email,
   phone: user.phone || "",
   profileImage: user.profileImage || "",
+  isAdmin: user.isAdmin === true,
   createdAt: user.createdAt,
 });
 

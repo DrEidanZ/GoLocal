@@ -8,15 +8,16 @@ const {
 } = require("../controllers/restaurantController");
 
 const authenticateToken = require("../middleware/auth");
+const requireAdmin = require("../middleware/requireAdmin");
 
 const router = express.Router();
 
 router.get("/", getRestaurants);
 
-router.post("/", authenticateToken, createRestaurant);
+router.post("/", authenticateToken, requireAdmin, createRestaurant);
 
-router.put("/:id", authenticateToken, updateRestaurant);
+router.put("/:id", authenticateToken, requireAdmin, updateRestaurant);
 
-router.delete("/:id", authenticateToken, deleteRestaurant);
+router.delete("/:id", authenticateToken, requireAdmin, deleteRestaurant);
 
 module.exports = router;

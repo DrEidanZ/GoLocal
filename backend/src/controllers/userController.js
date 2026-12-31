@@ -10,6 +10,7 @@ const sanitizeUser = (user) => ({
   email: user.email,
   phone: user.phone || "",
   profileImage: user.profileImage || "",
+  isAdmin: user.isAdmin === true,
   createdAt: user.createdAt,
 });
 
@@ -22,6 +23,7 @@ const getUsers = async (req, res) => {
         email,
         phone,
         "profileImage",
+        "isAdmin",
         "createdAt"
       FROM users
       WHERE id = $1
@@ -48,6 +50,7 @@ const getCurrentUser = async (req, res) => {
         email,
         phone,
         "profileImage",
+        "isAdmin",
         "createdAt"
       FROM users
       WHERE id = $1`,
@@ -127,6 +130,7 @@ const createUser = async (req, res) => {
         email,
         phone,
         "profileImage",
+        "isAdmin",
         "createdAt"`,
       [
         randomUUID(),
@@ -201,6 +205,7 @@ const updateCurrentUser = async (req, res) => {
          email,
          phone,
          "profileImage",
+         "isAdmin",
          "createdAt"`,
       [
         name.trim(),
@@ -285,6 +290,7 @@ const updateUser = async (req, res) => {
          email,
          phone,
          "profileImage",
+         "isAdmin",
          "createdAt"`,
       [
         name.trim(),

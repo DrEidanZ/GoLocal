@@ -391,6 +391,16 @@ function App() {
         }
         return response.json();
       })
+      .then((data) => {
+        if (cancelled || !data?.user) return;
+
+        // Pick up server-side changes such as admin access. Only update when
+        // something differs, because this effect re-runs whenever user changes.
+        if (JSON.stringify(data.user) !== JSON.stringify(user)) {
+          localStorage.setItem("golocal-user", JSON.stringify(data.user));
+          setUser(data.user);
+        }
+      })
       .catch((error) => {
         if (!cancelled) {
           console.warn("Session verification could not complete:", error.message);
@@ -702,6 +712,10 @@ function App() {
     );
   }
 
+  const isAdmin = user.isAdmin === true;
+  const activeTab =
+    tab === "admin" && !isAdmin ? "profile" : tab;
+
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-gray-50 dark:bg-gray-950">
       <div
@@ -766,8 +780,8 @@ function App() {
           />
 
           <CategoryBar
-            category={category}
-            setCategory={setCategory}
+            selectedCategory={category}
+            setSelectedCategory={setCategory}
           />
 
           <AIAssistant
@@ -835,7 +849,7 @@ function App() {
         />
       )}
 
-      {tab === "profile" && (
+      {activeTab === "profile" && (
         <Profile
           user={user}
           savedCount={saved.length}
@@ -856,7 +870,7 @@ function App() {
         />
       )}
 
-      {tab === "admin" && (
+      {activeTab === "admin" && (
         <AdminRestaurants
           restaurants={
             restaurants
@@ -867,9 +881,9 @@ function App() {
         />
       )}
 
-      {tab !== "admin" && (
+      {activeTab !== "admin" && (
         <BottomNav
-          activeTab={tab}
+          activeTab={activeTab}
           setActiveTab={setTab}
         />
       )}

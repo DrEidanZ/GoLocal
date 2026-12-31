@@ -16,6 +16,10 @@ const connectDB = async () => {
       "ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS price NUMERIC(10, 2)"
     );
 
+    await pool.query(
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS "isAdmin" BOOLEAN NOT NULL DEFAULT FALSE'
+    );
+
     console.log("Neon PostgreSQL connected successfully.");
     console.log("Restaurant starting-price column verified.");
   } catch (error) {
