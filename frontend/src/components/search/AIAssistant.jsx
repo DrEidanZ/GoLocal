@@ -4,14 +4,12 @@ import {
   X,
   Send,
   MapPin,
-  Sparkles,
   LoaderCircle,
 } from "lucide-react";
 
 import { API_BASE_URL, getAuthHeaders } from "../../lib/api";
 
-function AIAssistant({ onSelectPlace, position }) {
-  const [isOpen, setIsOpen] = useState(false);
+function AIAssistant({ onSelectPlace, onClose, position }) {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -58,24 +56,10 @@ function AIAssistant({ onSelectPlace, position }) {
 
   const handleSelect = (place) => {
     onSelectPlace(place);
-    setIsOpen(false);
   };
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        className="mx-4 mt-2 flex items-center gap-2 rounded-full border border-blue-200 bg-white/95 px-4 py-2.5 text-sm font-semibold text-blue-700 shadow-lg backdrop-blur transition hover:bg-blue-50 active:scale-[0.98] dark:border-blue-900 dark:bg-gray-900/95 dark:text-blue-300 dark:hover:bg-gray-800"
-      >
-        <Sparkles size={16} />
-        Ask GoLocal AI
-        <span className="ml-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-          BETA
-        </span>
-      </button>
-
-      {isOpen && (
         <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/50 p-3 backdrop-blur-sm sm:items-center">
           <section className="max-h-[85vh] w-full max-w-lg overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900">
             <header className="flex items-center justify-between border-b border-gray-100 px-5 py-4 dark:border-gray-800">
@@ -94,7 +78,7 @@ function AIAssistant({ onSelectPlace, position }) {
               </div>
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={onClose}
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
                 aria-label="Close GoLocal AI"
               >
@@ -204,7 +188,6 @@ function AIAssistant({ onSelectPlace, position }) {
             </div>
           </section>
         </div>
-      )}
     </>
   );
 }
