@@ -136,13 +136,11 @@ input {
   }
 }
 
-/* Keep the required map credits visible above the place cards on phones. */
+/* Keep the required map logo and credits visible above the place cards on
+   phones. The extra class outranks the map library styles, which load later. */
 @media (max-width: 767px) {
-  .maplibregl-ctrl-bottom-right {
-    bottom: 258px;
-  }
-
-  .maplibregl-ctrl-bottom-left {
-    display: none;
+  .maplibregl-map .maplibregl-ctrl-bottom-left,
+  .maplibregl-map .maplibregl-ctrl-bottom-right {
+    bottom: 303px;
   }
 }

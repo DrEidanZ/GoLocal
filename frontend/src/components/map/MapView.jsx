@@ -201,7 +201,7 @@ function MapView({
     <div className="absolute inset-0">
       <div ref={container} className="h-full w-full" />
 
-      <div className="absolute bottom-[316px] right-4 z-30 flex flex-col items-end gap-2 md:bottom-6">
+      <div className="absolute bottom-[330px] right-4 z-30 flex flex-col items-end gap-2 md:bottom-6">
         {isAway && (
           <button
             type="button"
@@ -246,7 +246,7 @@ function MapView({
       {notice && (
         <p
           role="status"
-          className="animate-rise absolute bottom-[316px] left-4 right-20 z-30 rounded-2xl bg-gray-900 px-4 py-3 text-sm font-medium text-white shadow-lg md:bottom-6 md:left-auto md:right-20 md:w-80"
+          className="animate-rise absolute bottom-[330px] left-4 right-20 z-30 rounded-2xl bg-gray-900 px-4 py-3 text-sm font-medium text-white shadow-lg md:bottom-6 md:left-auto md:right-20 md:w-80"
         >
           {notice}
         </p>
