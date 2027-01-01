@@ -4,12 +4,26 @@ GoLocal is a mobile-first React + Vite frontend with an Express backend and Neon
 
 ## Setup
 
+You need [Node.js](https://nodejs.org) 22 or newer and pnpm (`npm install -g pnpm`).
+
 1. Install frontend dependencies from `frontend` with `pnpm install`.
 2. Install backend dependencies from `backend` with `pnpm install`.
-3. Copy `backend/.env.example` to `backend/.env` if you do not already have a local environment file.
-4. Keep your existing Neon `DATABASE_URL` and private keys in `backend/.env`.
-5. Start the backend from `backend` with `pnpm dev` (or `pnpm start`).
-6. Start the frontend from `frontend` with `pnpm dev`.
+3. If you do not already have one, create a file named `.env` in `backend` with these lines:
+
+   ```env
+   DATABASE_URL=your_neon_connection_string
+   JWT_SECRET=your_long_random_value
+   GEMINI_API_KEY=your_gemini_api_key
+   ```
+
+4. Replace the placeholder values:
+   - `DATABASE_URL`: the connection string from your [Neon](https://neon.com) project.
+   - `JWT_SECRET`: a long random value. Generate one with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`.
+   - `GEMINI_API_KEY`: optional, see [GoLocal AI setup](#golocal-ai-setup). Remove the line if you do not have a key.
+5. For a new database, run everything in `backend/src/db/schema.sql` in the Neon SQL editor. Skip this if your database already has the GoLocal tables.
+6. Start the backend from `backend` with `pnpm dev` (or `pnpm start`).
+7. In a second terminal, start the frontend from `frontend` with `pnpm dev`.
+8. Open http://localhost:5173 and create an account. A new database has no places, so [make yourself an admin](#admin-access) and add some in the Admin Panel.
 
 The frontend automatically uses the current device hostname with port `5000` for local-network development. If your backend is hosted separately, set `VITE_API_BASE_URL` in `frontend/.env` to its base URL and restart Vite.
 
