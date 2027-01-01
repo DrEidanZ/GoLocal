@@ -70,18 +70,26 @@ const createOrder = async (req, res) => {
       const name = typeof item?.name === "string" ? item.name.trim() : "";
       const quantity = Number(item?.quantity);
       const price = Number(item?.price);
+      // Optional: a check-in date, delivery address or ride destination.
+      const details = item?.details ?? "";
 
       if (
         !name || name.length > 120 ||
         !Number.isInteger(quantity) || quantity < 1 || quantity > 99 ||
-        !Number.isFinite(price) || price < 0
+        !Number.isFinite(price) || price < 0 ||
+        typeof details !== "string" || details.trim().length > 200
       ) {
         return res.status(400).json({
           message: "One or more order items contain invalid information.",
         });
       }
 
-      normalizedItems.push({ name, quantity, price });
+      normalizedItems.push({
+        name,
+        quantity,
+        price,
+        ...(details.trim() && { details: details.trim() }),
+      });
     }
 
     const result = await pool.query(

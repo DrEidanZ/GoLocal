@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { API_BASE_URL, getAuthHeaders } from "../lib/api";
-import { DELIVERY_FEE, getUnitPrice, normalizeOrder } from "../lib/orders";
+import { getOrderType, getUnitPrice, normalizeOrder } from "../lib/orders";
 import { usePolling } from "./usePolling";
 
 const request = async (path, options = {}) => {
@@ -48,7 +48,8 @@ export function useOrders(places, { onSessionExpired, onStatusChange }) {
 
   usePolling(refresh);
 
-  const createOrder = async (place, quantity) => {
+  const createOrder = async (place, quantity, details) => {
+    const type = getOrderType(place.category);
     const price = getUnitPrice(place);
 
     const { order } = await request("", {
@@ -56,8 +57,8 @@ export function useOrders(places, { onSessionExpired, onStatusChange }) {
       body: JSON.stringify({
         restaurantId: place.id,
         restaurantName: place.name,
-        items: [{ name: place.item || "Food order", quantity, price }],
-        total: price * quantity + DELIVERY_FEE,
+        items: [{ name: type.item, quantity, price, details }],
+        total: price * quantity + type.fee,
       }),
     });
 

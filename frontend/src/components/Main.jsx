@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { useOrders } from "../hooks/useOrders";
+import { describeStatus, getOrderType } from "../lib/orders";
 import { useRestaurants } from "../hooks/useRestaurants";
 import { useUserLocation } from "../hooks/useUserLocation";
 import { normalizePlace } from "../lib/places";
@@ -61,7 +62,7 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
 
   const handleStatusChange = useCallback(
     (order) =>
-      notify("Order update", `${order.restaurantName}: ${order.status}.`),
+      notify("Order update", `${order.restaurantName}: ${describeStatus(order)}.`),
     [notify]
   );
 
@@ -144,7 +145,8 @@ function Main({ user, onLogout, onUserUpdate, darkMode, onToggleDarkMode }) {
   const finishOrder = () => {
     setOrderPlace(null);
     setTab("orders");
-    notify("Order placed", `Your order at ${orderPlace.name} was placed.`);
+    const { noun } = getOrderType(orderPlace.category);
+    notify("Order placed", `Your ${noun} at ${orderPlace.name} was placed.`);
   };
 
   const handleRemoveOrder = async (orderId) => {

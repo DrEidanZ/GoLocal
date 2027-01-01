@@ -34,10 +34,10 @@ Rules:
 
 How the app works:
 - Tap a place for details, directions (opens Google Maps) or the heart to save it.
-- Food places have an Order button. Orders have a 49 peso delivery fee and show their progress in the Orders tab.
-- The app has no menus, reviews or opening hours, so never tell the user to look at them. An order is a generic food order with a quantity.
-- Saved places are in the Saved tab. Dark mode and account details are in Profile.
-- Hotels, delivery services and rides can be found and navigated to, but not booked in the app.`;
+- Every place can be ordered from its card. Food: tap Order, plus a 49 peso delivery fee. Hotels: tap Book, then pick the check-in date and nights. Delivery services: tap Send, then enter the delivery address. Rides: tap Book, then enter the destination. Progress shows in the Orders tab.
+- Orders and bookings are a demo, so nothing is really reserved or delivered. Mention this when the user asks how to order or book.
+- The app has no menus, reviews or opening hours, so never tell the user to look at them. A food order is a generic order with a quantity.
+- Saved places are in the Saved tab. Dark mode and account details are in Profile.`;
 
 const parseMessages = (value) => {
   if (!Array.isArray(value) || value.length === 0) return null;

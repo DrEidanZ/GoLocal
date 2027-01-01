@@ -64,4 +64,4 @@ The backend adds the nullable `price` column to an existing Neon `restaurants` t
 
 - Do not share `backend/.env` or upload it to source control.
 - The backend does not start without a `JWT_SECRET` in `backend/.env`. Keep it private and unique. Changing it invalidates existing login tokens, so users will need to sign in again.
-- Orders are a demo and are not sent to restaurants. Order status progression is a simulation; in-memory timers reset if the backend restarts.
+- Food orders, hotel bookings, package deliveries and rides are a demo and are not sent to the places. Places without a saved price use a sample price. Order status progression is a simulation; in-memory timers reset if the backend restarts.

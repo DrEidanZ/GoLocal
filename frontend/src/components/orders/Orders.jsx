@@ -1,14 +1,13 @@
 import { useState } from "react";
 
+import { getStatusIndex } from "../../lib/orders";
 import { formatPrice } from "../../lib/places";
 
 import {
   Package,
   Trash2,
   MapPin,
-  Check,
   Clock,
-  Truck,
 } from "lucide-react";
 
 const formatDate = (value) =>
@@ -40,17 +39,6 @@ function Orders({
     await new Promise((resolve) => setTimeout(resolve, 350));
     await onRemove(orderId);
     setRemovingOrders((current) => current.filter((id) => id !== orderId));
-  };
-
-  const getStatusIndex = (status) => {
-    const statuses = [
-      "Placed",
-      "Preparing",
-      "On the way",
-      "Delivered",
-    ];
-
-    return statuses.indexOf(status);
   };
 
   return (
@@ -85,27 +73,8 @@ function Orders({
       ) : (
         <div className="space-y-4 p-4">
           {orders.map((order, index) => {
-            const quantity =
-              order.quantity || 1;
-
-            const unitPrice =
-              order.unitPrice ||
-              (order.price
-                ? Number(
-                    String(
-                      order.price
-                    ).replace("₱", "")
-                  ) / quantity
-                : 99);
-
-            const subtotal =
-              unitPrice * quantity;
-
-            const deliveryFee =
-              order.deliveryFee || 49;
-
-            const total =
-              subtotal + deliveryFee;
+            const { type, quantity, unitPrice, subtotal, deliveryFee } = order;
+            const total = subtotal + deliveryFee;
 
             const isRemoving =
               removingOrders.includes(
@@ -118,24 +87,11 @@ function Orders({
             const currentStatusIndex =
               getStatusIndex(status);
 
-            const statuses = [
-              {
-                name: "Placed",
-                icon: Check,
-              },
-              {
-                name: "Preparing",
-                icon: Package,
-              },
-              {
-                name: "On the way",
-                icon: Truck,
-              },
-              {
-                name: "Delivered",
-                icon: Check,
-              },
-            ];
+            const statuses = type.steps.map((name, stepIndex) => ({
+              name,
+              icon: type.icons[stepIndex],
+            }));
+            const statusLabel = type.steps[currentStatusIndex];
 
             return (
               <div
@@ -224,7 +180,7 @@ function Orders({
                         `}
                       />
 
-                      {status}
+                      {statusLabel}
                     </div>
                   </div>
 
@@ -233,7 +189,7 @@ function Orders({
 
                     <span>
                       {[
-                        status === "Delivered" ? "Delivered" : "In progress",
+                        status === "Delivered" ? statusLabel : "In progress",
                         formatDate(order.createdAt),
                       ]
                         .filter(Boolean)
@@ -370,12 +326,11 @@ function Orders({
 
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-gray-700 dark:text-gray-200">
-                        Delivery location
+                        {type.detailsLabel}
                       </p>
 
                       <p className="mt-0.5 truncate text-[11px] text-gray-400 dark:text-gray-500">
-                        {order.address ||
-                          "Your current location"}
+                        {order.details}
                       </p>
                     </div>
                   </div>
@@ -385,8 +340,7 @@ function Orders({
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
-                        {order.item ||
-                          "Food order"}
+                        {order.item}
                       </p>
 
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -412,15 +366,17 @@ function Orders({
                     </span>
                   </div>
 
-                  <div className="mt-2 flex justify-between text-xs">
-                    <span className="text-gray-500 dark:text-gray-400">
-                      Delivery fee
-                    </span>
+                  {deliveryFee > 0 && (
+                    <div className="mt-2 flex justify-between text-xs">
+                      <span className="text-gray-500 dark:text-gray-400">
+                        Delivery fee
+                      </span>
 
-                    <span className="font-medium text-gray-800 dark:text-gray-200">
-                      {formatPrice(deliveryFee)}
-                    </span>
-                  </div>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">
+                        {formatPrice(deliveryFee)}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-3 dark:border-gray-800">
                     <span className="text-sm font-bold text-gray-900 dark:text-white">

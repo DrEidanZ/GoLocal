@@ -1,5 +1,6 @@
 import { Heart, Map, ShoppingBag, X } from "lucide-react";
 
+import { getOrderType } from "../../lib/orders";
 import { describePlace, directionsUrl } from "../../lib/places";
 import PlaceLogo from "../ui/PlaceLogo";
 
@@ -15,8 +16,6 @@ function PlaceCard({
   onSave,
   onOrder,
 }) {
-  const canOrder = place.category === "Food";
-
   return (
     <div
       className="pointer-events-none absolute z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-full"
@@ -69,12 +68,10 @@ function PlaceCard({
             <button
               type="button"
               onClick={onOrder}
-              disabled={!canOrder}
-              title={canOrder ? undefined : "Only food places take orders"}
-              className={`${actionClass} bg-gradient-to-r from-green-600 to-emerald-500 hover:from-green-700 hover:to-emerald-600 disabled:cursor-not-allowed disabled:opacity-35 disabled:grayscale`}
+              className={`${actionClass} bg-gradient-to-r from-green-600 to-emerald-500 hover:from-green-700 hover:to-emerald-600`}
             >
               <ShoppingBag size={17} />
-              Order
+              {getOrderType(place.category).action}
             </button>
             <button
               type="button"
