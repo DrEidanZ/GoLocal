@@ -8,7 +8,8 @@ const PORT = Number(process.env.PORT) || 5000;
 
 const startServer = async () => {
   if (!process.env.JWT_SECRET) {
-    console.warn("JWT_SECRET is not set. Using the development fallback; set a private secret in backend/.env.");
+    console.error("JWT_SECRET is not set. Add a long random value to backend/.env, then start the backend again.");
+    process.exit(1);
   }
 
   await connectDB();

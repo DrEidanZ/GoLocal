@@ -20,10 +20,12 @@ You need [Node.js](https://nodejs.org) 22 or newer and pnpm (`npm install -g pnp
    - `DATABASE_URL`: the connection string from your [Neon](https://neon.com) project.
    - `JWT_SECRET`: a long random value. Generate one with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`.
    - `GEMINI_API_KEY`: optional, see [GoLocal AI setup](#golocal-ai-setup). Remove the line if you do not have a key.
-5. For a new database, run everything in `backend/src/db/schema.sql` in the Neon SQL editor. Skip this if your database already has the GoLocal tables.
+5. For a new database, open the Neon SQL editor and run everything in these two files, in this order. Skip this if your database already has the GoLocal tables.
+   1. `backend/src/db/schema.sql` creates the tables.
+   2. `backend/src/db/places.sql` adds the sample places in Cebu City.
 6. Start the backend from `backend` with `pnpm dev` (or `pnpm start`).
 7. In a second terminal, start the frontend from `frontend` with `pnpm dev`.
-8. Open http://localhost:5173 and create an account. A new database has no places, so [make yourself an admin](#admin-access) and add some in the Admin Panel.
+8. Open http://localhost:5173 and create an account. To add or edit places, [make yourself an admin](#admin-access).
 
 The frontend automatically uses the current device hostname with port `5000` for local-network development. If your backend is hosted separately, set `VITE_API_BASE_URL` in `frontend/.env` to its base URL and restart Vite.
 
@@ -61,5 +63,5 @@ The backend adds the nullable `price` column to an existing Neon `restaurants` t
 ## Notes
 
 - Do not share `backend/.env` or upload it to source control.
-- Set a unique private `JWT_SECRET` in `backend/.env` before exposing the backend publicly. Changing it invalidates existing login tokens, so users will need to sign in again.
-- Order status progression is currently a demo simulation; in-memory timers reset if the backend restarts.
+- The backend does not start without a `JWT_SECRET` in `backend/.env`. Keep it private and unique. Changing it invalidates existing login tokens, so users will need to sign in again.
+- Orders are a demo and are not sent to restaurants. Order status progression is a simulation; in-memory timers reset if the backend restarts.

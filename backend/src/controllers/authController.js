@@ -5,8 +5,7 @@ const jwt = require("jsonwebtoken");
 
 const { pool } = require("../db");
 
-const JWT_SECRET =
-  process.env.JWT_SECRET || "golocal-development-secret";
+const JWT_SECRET = process.env.JWT_SECRET;
 
 const sanitizeUser = (user) => ({
   id: user.id,
